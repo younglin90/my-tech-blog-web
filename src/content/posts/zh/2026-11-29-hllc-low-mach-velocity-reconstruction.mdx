@@ -1,0 +1,210 @@
+---
+title: "[论文解读] 马赫数降为1/10，压力脉动反而大了6倍 — Bharate–Mandal(2025) HLLC 低马赫数速度重构"
+date: 2026-11-29
+description: "HLLC 星区压力中的 ρaΔu 项在低马赫数下产生 O(M) 压力脉动。本文用 Gresho 涡复现了给速度差乘以 f(M) 的 Bharate–Mandal 修正。"
+tags: ["HLLC", "All-Mach", "Low-Mach", "Riemann-Solver", "Paper-Review"]
+locale: zh
+slug: 2026-11-29-hllc-low-mach-velocity-reconstruction
+takeaway: "给界面速度差乘以 f = min(1, |u|/a)，M = 0.01 的 Gresho 涡压力脉动从 5.66 降到 1.14，动能保持率从 0.44 升到 0.84。"
+draft: false
+---
+import { HllcStarPressureLab } from '@/components/post-viz/2026-11-29-hllc-low-mach-velocity-reconstruction/HllcStarPressureLab'
+import { GreshoLowMachRace } from '@/components/post-viz/2026-11-29-hllc-low-mach-velocity-reconstruction/GreshoLowMachRace'
+
+## 流得越慢，压力越吵
+
+同一个涡，分别用马赫数 0.1 和 0.01 计算。流动变慢了。压力脉动却大了 6 倍。物理上应该相反。低速流动的压力变化约为 $\rho u^2$，速度相同时与马赫数无关。本文说明这个悖论来自黎曼求解器（Riemann solver，用单元界面两侧状态计算通量的近似解法）里的一行。然后用 Gresho 涡复现 Bharate 和 Mandal（2025）放进六方程多相模型的处方。读完之后，你会知道 HLLC 代码里该改哪一行，以及改完之后还剩下什么。
+
+## 1999 年的诊断：混入离散压力的 $O(M)$ 项
+
+把连续方程按马赫数 $M$ 展开，压力具有 $p = p_0 + M^2 p_2$ 的形式。$M^1$ 阶项 $p_1$ 在空间上是常数。这正是低马赫数极限趋于不可压缩的原因。
+
+1999 年，Guillard 和 Viozat 把同样的展开用于迎风格式（upwind scheme，偏重信息来向一侧数值的差分方法）的离散方程。结果不同。离散解中 $p_1$ 可以逐单元变化。压力脉动与 $M$ 而不是 $M^2$ 成正比。马赫数越低，相对误差按 $1/M$ 增大。
+
+此后出现了多种处方：预处理（preconditioning）、重新缩放压力耗散项，以及 Thornber 等（2008）的速度重构。Bharate–Mandal 选了最后一种，理由是简单。只需改动进入 HLLC 的四个速度，多相模型的其余结构保持不变。
+
+在下面的模拟里亲手试一试。给一个单元界面施加速度跳跃，把 HLLC 产生的压力脉冲与物理量级 $\rho u^2$ 比较。
+
+<HllcStarPressureLab />
+
+把 Mach 滑块往左推，红色脉冲远远超过绿色虚线（$\rho u^2$）。勾选修正后，脉冲回落到虚线附近，下方图中斜率 −1 的直线变成水平线。
+
+## 推导：藏在 HLLC 星区压力里的 $\rho a \Delta u$
+
+HLLC 用左右声波 $S_L, S_R$ 和接触波 $S^*$ 构造星区（star region，两道声波之间的中间状态）。星区压力从左侧或右侧计算都相同。
+
+$$
+p^* = p_L + \rho_L (S_L - u_L)(S^* - u_L) = p_R + \rho_R (S_R - u_R)(S^* - u_R)
+$$
+
+$p$ 为压力，$\rho$ 为密度，$u$ 为界面法向速度。下标 $L, R$ 表示界面左、右单元。
+
+低马赫数下声速 $a$ 远大于流速，因此可取 $S_L - u_L \approx -a$、$S_R - u_R \approx a$。设密度相等，联立两式得到：
+
+$$
+p^* \approx \frac{p_L + p_R}{2} - \frac{\rho a}{2}\,(u_R - u_L)
+$$
+
+问题出在第二项。速度差 $\Delta u$ 乘上了声速 $a$。除以 $\rho u^2$ 后，其量级为 $\Delta u / (2uM)$。即使流动光滑，每个界面上也有 $\Delta u \sim \Delta x\,\partial u/\partial x$。这一项产生逐单元变化的 $p_1$。
+
+论文第 8 节在二维四边形网格的半离散动量方程上展开了这一过程。在 $f(M) = 1$ 的原始 HLLC 中，含 $\Delta(u^{(0)})$ 的项留在 $p^{(1)}$ 的方程里。因此 $p^{(1)}$ 在空间上不是常数。
+
+## Bharate–Mandal 的处方：给速度跳跃乘以 $f(M)$
+
+保持左右速度的平均值不变，只缩小跳跃。
+
+$$
+u^r_{L} = \frac{u_L + u_R}{2} - f(M)\,\frac{u_R - u_L}{2}, \qquad u^r_{R} = \frac{u_L + u_R}{2} + f(M)\,\frac{u_R - u_L}{2}
+$$
+
+$u^r$ 是重构后的速度。法向和切向分量都用同一个公式。
+
+$$
+f(M) = \min\!\left(1,\ \max\!\left(\frac{|\mathbf{u}_L|}{a_L},\ \frac{|\mathbf{u}_R|}{a_R}\right)\right)
+$$
+
+$|\mathbf{u}|$ 为单元速度大小，$a$ 为单元声速。低马赫数下 $f \approx M$。
+
+代入 $f \approx M$ 后，$\rho a \Delta u$ 项变为 $\rho a M \Delta u \sim \rho u \Delta u$，升高一阶。论文式 (43)–(44) 中，$p^{(1)}$ 的方程只剩 $\Delta(p^{(1)})$ 项。结论是 $p^{(1)}$ 均匀，即与连续系统相同的压力标度。超声速区域 $f = 1$，格式退回原始 HLLC，激波捕捉不受影响。
+
+有一点需要注意。原文式 (39) 把分子写成 $u_n^2 + u_t^2$。照字面理解量纲不对。Thornber 的原式是速度大小除以声速的局部马赫数。下面的复现使用 $|\mathbf{u}|/a$。
+
+## 这个修正在六方程模型中的位置
+
+论文的框架是六方程扩散界面模型（diffuse interface model，用几个单元宽的体积分数带表示界面）。每一相有自己的质量和能量方程，共享一个混合动量方程。每一步都经过瞬时压力松弛（instantaneous relaxation，立即使两相压力相等的步骤）。
+
+HLLC 用混合密度和混合压力计算 $S^*$。各相星区密度由 $\rho_{jK}^* = \rho_{jK}(S_K - u_K)/(S_K - S^*)$ 得到。修正在这些计算之前只改动速度，因此不与多相结构相互干扰。同一脉络下的其他做法，见 [Thomann–Iollo–Puppo 松弛格式解读](/zh/posts/2026-11-22-jin-xin-relaxation-linear-implicit-pressure/) 和 [Battisti–Boscheri 线性隐式压力方程解读](/zh/posts/2026-11-21-linearly-implicit-enthalpy-density-ratio/)。
+
+## 代码：用 HLLC 把 Gresho 涡跑两遍
+
+Gresho 涡是压力梯度与离心力恰好平衡的定常涡。半径 0.2 处速度最大为 1，精确解的压力幅度为 $4\ln 2 - 2 \approx 0.773\,\rho u^2$，与马赫数无关。采用 32×32 周期网格、一阶精度、前向欧拉，计算到 $t = 0.5$。用参考压力 $p_0 = 1/(\gamma M^2)$ 设定马赫数。
+
+```python
+import numpy as np
+
+GAM = 1.4
+
+def gresho(n, mach):
+    # Gresho 涡: u_max = 1, 参考压力 p0 = 1/(γ M²) → 声速 ≈ 1/M
+    x = (np.arange(n) + 0.5) / n
+    X, Y = np.meshgrid(x, x, indexing="ij")
+    dx, dy = X - 0.5, Y - 0.5
+    r = np.sqrt(dx**2 + dy**2) + 1e-14
+    ut = np.where(r < 0.2, 5 * r, np.where(r < 0.4, 2 - 5 * r, 0.0))
+    dp = np.where(r < 0.2, 12.5 * r**2,
+         np.where(r < 0.4, 12.5 * r**2 + 4 - 20 * r + 4 * np.log(5 * r),
+                  -2 + 4 * np.log(2)))
+    p0 = 1.0 / (GAM * mach**2)
+    rho = np.ones_like(r)
+    return rho, -ut * dy / r, ut * dx / r, p0 + dp
+
+def to_cons(rho, u, v, p):
+    E = p / (GAM - 1) + 0.5 * rho * (u * u + v * v)
+    return np.array([rho, rho * u, rho * v, E])
+
+def to_prim(Q):
+    rho = Q[0]; u = Q[1] / rho; v = Q[2] / rho
+    p = (GAM - 1) * (Q[3] - 0.5 * rho * (u * u + v * v))
+    return rho, u, v, p
+
+def hllc_face(WL, WR, fix):
+    # 法向 un、切向 ut 坐标下的 HLLC 通量。fix=True 时使用 Thornber 速度重构
+    rL, unL, utL, pL = WL
+    rR, unR, utR, pR = WR
+    aL = np.sqrt(GAM * pL / rL); aR = np.sqrt(GAM * pR / rR)
+    if fix:
+        f = np.minimum(1.0, np.maximum(np.hypot(unL, utL) / aL,
+                                       np.hypot(unR, utR) / aR))
+        mn, dn = 0.5 * (unL + unR), 0.5 * (unR - unL)
+        mt, dt = 0.5 * (utL + utR), 0.5 * (utR - utL)
+        unL, unR = mn - f * dn, mn + f * dn
+        utL, utR = mt - f * dt, mt + f * dt
+    SL = np.minimum(unL - aL, unR - aR)
+    SR = np.maximum(unL + aL, unR + aR)
+    Ss = (pR - pL + rL * unL * (SL - unL) - rR * unR * (SR - unR)) / \
+         (rL * (SL - unL) - rR * (SR - unR))
+    def flux_and_star(r, un, ut, p, S):
+        E = p / (GAM - 1) + 0.5 * r * (un * un + ut * ut)
+        Q = np.array([r, r * un, r * ut, E])
+        F = np.array([r * un, r * un * un + p, r * un * ut, (E + p) * un])
+        c = r * (S - un) / (S - Ss)
+        Qs = np.array([c, c * Ss, c * ut,
+                       c * (E / r + (Ss - un) * (Ss + p / (r * (S - un))))])
+        return F + S * (Qs - Q)
+    FL = flux_and_star(rL, unL, utL, pL, SL)
+    FR = flux_and_star(rR, unR, utR, pR, SR)
+    return np.where(Ss >= 0, FL, FR)   # 低马赫数下总处于星区
+
+def step(Q, dx, cfl, fix):
+    rho, u, v, p = to_prim(Q)
+    a = np.sqrt(GAM * p / rho)
+    dt = cfl * dx / np.max(np.abs(u) + np.abs(v) + 2 * a)
+    W = (rho, u, v, p)
+    Wx = [np.roll(w, -1, 0) for w in W]           # 右邻 (x 面)
+    Fx = hllc_face((rho, u, v, p), (Wx[0], Wx[1], Wx[2], Wx[3]), fix)
+    Wy = [np.roll(w, -1, 1) for w in W]           # 上邻 (y 面)
+    Gy = hllc_face((rho, v, u, p), (Wy[0], Wy[2], Wy[1], Wy[3]), fix)
+    Gy = Gy[[0, 2, 1, 3]]                         # 恢复 (un,ut) → (u,v) 顺序
+    dQ = (Fx - np.roll(Fx, 1, 1)) + (Gy - np.roll(Gy, 1, 2))
+    return Q - dt / dx * dQ, dt
+
+def run_gresho(n, mach, fix, t_end=0.5, cfl=0.8):
+    rho, u, v, p = gresho(n, mach)
+    Q = to_cons(rho, u, v, p)
+    ke0 = np.sum(0.5 * rho * (u * u + v * v))
+    t, k, peak = 0.0, 0, 0.0
+    while t < t_end - 1e-12:
+        Q, dt = step(Q, 1.0 / n, cfl, fix)
+        t += dt; k += 1
+        if k >= 10:                     # 跳过最初几步的初始化冲击
+            p = to_prim(Q)[3]
+            peak = max(peak, p.max() - p.min())   # ρ0 u_max² = 1 → 直接就是归一化值
+    rho, u, v, p = to_prim(Q)
+    ke = np.sum(0.5 * rho * (u * u + v * v)) / ke0
+    return k, ke, peak
+
+print("exact dp/(rho u^2) = %.3f" % (4 * np.log(2) - 2))
+print(" Mach  scheme  steps  KE(t=0.5)/KE0  peak dp/(rho u^2)")
+for mach in (0.1, 0.03, 0.01):
+    for fix in (False, True):
+        k, ke, dp = run_gresho(32, mach, fix)
+        print("%5.2f  %-6s  %5d  %13.3f  %17.3f"
+              % (mach, "fix" if fix else "HLLC", k, ke, dp))
+```
+
+```text
+exact dp/(rho u^2) = 0.773
+ Mach  scheme  steps  KE(t=0.5)/KE0  peak dp/(rho u^2)
+ 0.10  HLLC      418          0.413              0.958
+ 0.10  fix       426          0.818              0.819
+ 0.03  HLLC     1349          0.429              1.875
+ 0.03  fix      1358          0.837              0.859
+ 0.01  HLLC     4015          0.436              5.661
+ 0.01  fix      4025          0.842              1.138
+```
+
+在浏览器里直接运行上面的代码。左边是原始 HLLC，右边是修正版。两个计算以相同步数并排推进。
+
+<GreshoLowMachRace />
+
+把 Mach 降到 0.005，左侧面板被红蓝色饱和，peak dp 冲过 11（修正版为 1.9）。网格提高到 48 时，HLLC 的 KE/KE0 仍停在 0.46，只有修正版升到 0.89。
+
+## 读数：5.661、0.436 和 4015
+
+**压力脉动。** 原始 HLLC 的最大压力幅度从 0.958 → 1.875 → 5.661 增长。马赫数降为 1/10 时增大 5.9 倍。达不到理论上的 $1/M$（10 倍），是因为一阶格式的强耗散削掉了部分声波。修正版为 0.819 → 0.859 → 1.138，停留在精确值 0.773 附近。
+
+**动能。** 原始 HLLC 到 $t = 0.5$ 时损失 57% 的动能。修正版只损失 16%。有趣的是，这个损失几乎与马赫数无关（0.413、0.429、0.436）。在这套网格上，切向速度跳跃带来的耗散占主导。修正也给切向跳跃乘上 $f$，所以连这部分耗散也一并减小。
+
+**步数。** 418 → 1349 → 4015。时间步长仍由声速决定。修正只改善精度，显式 CFL 的 $1/M$ 代价依旧。论文的时间积分也采用显式方法。
+
+## 这个复现与论文的距离
+
+论文的喷管算例使用水–空气混合物（空气体积分数 $10^{-3}$）、100×25 网格、$M_0 = 0.01, 0.005, 0.001$。原始 HLLC 在对称喷管中给出不对称的压力场，修正后与准一维精确解吻合。双对数图也显示压力脉动按 $M^2$ 减小。
+
+本文的复现只有单相理想气体。各相状态方程、压力松弛、体积分数输运全部去掉了。由于修正只作用于黎曼求解器内部的速度，核心效应在单相中同样可见。不过在水这类刚性气体（stiffened gas）声速很大的相中，$f$ 会更小，效果也应更明显。
+
+还缺一样东西。已知低马赫数修正会削弱对棋盘模式（checkerboard，隔一个单元振荡的压力模式）的抑制。原来的 $\rho a \Delta u$ 项也承担着压制这类模式的作用。在一阶光滑涡中，这一点没有暴露出来。
+
+## 修补低马赫数 HLLC 时，f(M) 之后要检查的地方
+
+第一，确认计算 $f$ 用的是单元值还是界面值的马赫数。第二，若使用二阶重构，应把修正施加在重构后的界面速度上。第三，看时间步长。正如输出中的 4015 步所示，精度修好了，代价还在。要连代价一起降下来，需要和前两篇解读中的半隐式、松弛方法结合。

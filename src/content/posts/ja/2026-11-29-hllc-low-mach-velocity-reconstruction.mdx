@@ -1,0 +1,210 @@
+---
+title: "[論文レビュー] マッハ数を1/10にしたら圧力変動が6倍になった — Bharate–Mandal(2025) HLLCの低マッハ速度再構成"
+date: 2026-11-29
+description: "HLLCスター状態圧力のρaΔu項が低マッハでO(M)の圧力変動を生みます。速度差にf(M)を掛けるBharate–Mandalの補正をGresho渦で再現しました。"
+tags: ["HLLC", "All-Mach", "Low-Mach", "Riemann-Solver", "Paper-Review"]
+locale: ja
+slug: 2026-11-29-hllc-low-mach-velocity-reconstruction
+takeaway: "面の速度差に f = min(1, |u|/a) を掛けると、M = 0.01 の Gresho 渦で圧力変動が 5.66 から 1.14 に下がり、運動エネルギー保持率が 0.44 から 0.84 に上がります。"
+draft: false
+---
+import { HllcStarPressureLab } from '@/components/post-viz/2026-11-29-hllc-low-mach-velocity-reconstruction/HllcStarPressureLab'
+import { GreshoLowMachRace } from '@/components/post-viz/2026-11-29-hllc-low-mach-velocity-reconstruction/GreshoLowMachRace'
+
+## 遅く流すほど圧力が騒がしくなる
+
+同じ渦をマッハ0.1と0.01で計算しました。流れは遅くなりました。ところが圧力変動は6倍に増えました。物理的には逆のはずです。低速流の圧力変化は $\rho u^2$ 程度で、速度が同じならマッハ数に依存しません。この記事では、この逆説がリーマンソルバー(セル境界で左右の状態から流束を求める近似解法)の1行から来ることを示します。そして Bharate と Mandal(2025)が6方程式多相モデルに組み込んだ処方を Gresho 渦で再現します。読み終えると、HLLC コードのどの行を直せばよいか、直した後に何が残るかがわかります。
+
+## 1999年の診断:離散圧力に紛れ込む $O(M)$ 項
+
+連続方程式をマッハ数 $M$ で展開すると、圧力は $p = p_0 + M^2 p_2$ の形になります。$M^1$ 次の項 $p_1$ は空間的に一定です。これが低マッハ極限が非圧縮へ向かう理由です。
+
+Guillard と Viozat は1999年、同じ展開を風上スキーム(情報が来る方向の値を重く使う差分法)の離散式に適用しました。結果は違いました。離散解では $p_1$ がセルごとに異なってもよいのです。圧力変動は $M^2$ ではなく $M$ に比例します。マッハ数を下げるほど相対誤差が $1/M$ で大きくなるということです。
+
+その後、処方がいくつも現れました。前処理(preconditioning)、圧力拡散項の再スケーリング、そして Thornber ら(2008)の速度再構成です。Bharate–Mandal は最後のものを選びました。理由は単純さです。HLLC に入る速度4つを変えるだけで、多相モデルの残りの構造はそのまま残せます。
+
+下のシミュレーションで実際に操作してみましょう。セル境界1つに速度ジャンプを与え、HLLC が生む圧力パルスの大きさを物理的な大きさ $\rho u^2$ と比べます。
+
+<HllcStarPressureLab />
+
+Mach スライダーを左へ動かすと、赤いパルスが緑の破線($\rho u^2$)を大きく超えます。補正のチェックボックスを入れるとパルスが破線付近まで下がり、下のグラフの傾き−1の直線が水平線に変わります。
+
+## 導出:HLLCスター状態圧力に潜む $\rho a \Delta u$
+
+HLLC は左右の音波 $S_L, S_R$ と接触波 $S^*$ でスター領域(2つの音波に挟まれた中間状態)を作ります。スター領域の圧力は左右どちらから計算しても同じです。
+
+$$
+p^* = p_L + \rho_L (S_L - u_L)(S^* - u_L) = p_R + \rho_R (S_R - u_R)(S^* - u_R)
+$$
+
+$p$ は圧力、$\rho$ は密度、$u$ は面法線速度です。添字 $L, R$ は面の左右のセルを表します。
+
+低マッハでは音速 $a$ が流速よりはるかに大きいので、$S_L - u_L \approx -a$、$S_R - u_R \approx a$ と置けます。密度を等しいとして2式を連立すると次を得ます。
+
+$$
+p^* \approx \frac{p_L + p_R}{2} - \frac{\rho a}{2}\,(u_R - u_L)
+$$
+
+問題は第2項です。速度差 $\Delta u$ に音速 $a$ が掛かっています。$\rho u^2$ で割ると大きさは $\Delta u / (2uM)$ です。流れが滑らかでも、各面には $\Delta u \sim \Delta x\,\partial u/\partial x$ が残ります。この項がセルごとに異なる $p_1$ を生みます。
+
+論文の第8節は、この過程を2D四角形格子の半離散運動量式で展開しています。$f(M) = 1$ の元の HLLC では $\Delta(u^{(0)})$ を含む項が $p^{(1)}$ の式に残ります。そのため $p^{(1)}$ は空間的に一定になりません。
+
+## Bharate–Mandal の処方:速度ジャンプに $f(M)$ を掛ける
+
+左右の速度の平均はそのままに、ジャンプだけを縮めます。
+
+$$
+u^r_{L} = \frac{u_L + u_R}{2} - f(M)\,\frac{u_R - u_L}{2}, \qquad u^r_{R} = \frac{u_L + u_R}{2} + f(M)\,\frac{u_R - u_L}{2}
+$$
+
+$u^r$ は再構成された速度です。法線成分と接線成分の両方に同じ式を使います。
+
+$$
+f(M) = \min\!\left(1,\ \max\!\left(\frac{|\mathbf{u}_L|}{a_L},\ \frac{|\mathbf{u}_R|}{a_R}\right)\right)
+$$
+
+$|\mathbf{u}|$ はセルの速さ、$a$ はセルの音速です。低マッハでは $f \approx M$ になります。
+
+$f \approx M$ を入れると、$\rho a \Delta u$ 項は $\rho a M \Delta u \sim \rho u \Delta u$ となり、1次上がります。論文の式(43)–(44)では、$p^{(1)}$ の式に $\Delta(p^{(1)})$ の項だけが残ります。結論は $p^{(1)}$ が一様、つまり連続系と同じ圧力スケーリングです。超音速域では $f = 1$ なので元の HLLC に戻ります。衝撃波捕獲には手を付けません。
+
+1つ注意点があります。原文の式(39)は分子を $u_n^2 + u_t^2$ と書いています。このままでは次元が合いません。Thornber の原式は速さを音速で割った局所マッハ数です。以下の再現では $|\mathbf{u}|/a$ を使いました。
+
+## 6方程式モデルの中でこの補正が置かれる場所
+
+論文の枠組みは6方程式の拡散界面モデル(界面を数セル幅の体積分率の帯で表す方式)です。各相が自分の質量・エネルギー式を持ち、混合運動量式を1本共有します。毎ステップ、瞬間圧力緩和(2相の圧力を即座に等しくする段階)を通ります。
+
+HLLC は混合密度と混合圧力で $S^*$ を計算します。相ごとのスター状態密度は $\rho_{jK}^* = \rho_{jK}(S_K - u_K)/(S_K - S^*)$ で得ます。補正はこれらの計算の前に速度だけを変えます。そのため多相構造と干渉しません。同じ文脈の別のアプローチは、[Thomann–Iollo–Puppo 緩和スキームのレビュー](/ja/posts/2026-11-22-jin-xin-relaxation-linear-implicit-pressure/)と[Battisti–Boscheri 線形陰的圧力式のレビュー](/ja/posts/2026-11-21-linearly-implicit-enthalpy-density-ratio/)で扱いました。
+
+## コード:Gresho 渦を HLLC で2回回す
+
+Gresho 渦は、圧力勾配と遠心力がちょうど釣り合う定常渦です。半径0.2で最大速度1となり、厳密解の圧力幅は $4\ln 2 - 2 \approx 0.773\,\rho u^2$ です。この値はマッハ数に依存しません。32×32の周期格子、1次精度、前進オイラーで $t = 0.5$ まで計算します。基準圧力 $p_0 = 1/(\gamma M^2)$ でマッハ数を決めます。
+
+```python
+import numpy as np
+
+GAM = 1.4
+
+def gresho(n, mach):
+    # Gresho渦: u_max = 1, 基準圧力 p0 = 1/(γ M²) → 音速 ≈ 1/M
+    x = (np.arange(n) + 0.5) / n
+    X, Y = np.meshgrid(x, x, indexing="ij")
+    dx, dy = X - 0.5, Y - 0.5
+    r = np.sqrt(dx**2 + dy**2) + 1e-14
+    ut = np.where(r < 0.2, 5 * r, np.where(r < 0.4, 2 - 5 * r, 0.0))
+    dp = np.where(r < 0.2, 12.5 * r**2,
+         np.where(r < 0.4, 12.5 * r**2 + 4 - 20 * r + 4 * np.log(5 * r),
+                  -2 + 4 * np.log(2)))
+    p0 = 1.0 / (GAM * mach**2)
+    rho = np.ones_like(r)
+    return rho, -ut * dy / r, ut * dx / r, p0 + dp
+
+def to_cons(rho, u, v, p):
+    E = p / (GAM - 1) + 0.5 * rho * (u * u + v * v)
+    return np.array([rho, rho * u, rho * v, E])
+
+def to_prim(Q):
+    rho = Q[0]; u = Q[1] / rho; v = Q[2] / rho
+    p = (GAM - 1) * (Q[3] - 0.5 * rho * (u * u + v * v))
+    return rho, u, v, p
+
+def hllc_face(WL, WR, fix):
+    # 法線 un・接線 ut 座標の HLLC 流束。fix=True なら Thornber の速度再構成
+    rL, unL, utL, pL = WL
+    rR, unR, utR, pR = WR
+    aL = np.sqrt(GAM * pL / rL); aR = np.sqrt(GAM * pR / rR)
+    if fix:
+        f = np.minimum(1.0, np.maximum(np.hypot(unL, utL) / aL,
+                                       np.hypot(unR, utR) / aR))
+        mn, dn = 0.5 * (unL + unR), 0.5 * (unR - unL)
+        mt, dt = 0.5 * (utL + utR), 0.5 * (utR - utL)
+        unL, unR = mn - f * dn, mn + f * dn
+        utL, utR = mt - f * dt, mt + f * dt
+    SL = np.minimum(unL - aL, unR - aR)
+    SR = np.maximum(unL + aL, unR + aR)
+    Ss = (pR - pL + rL * unL * (SL - unL) - rR * unR * (SR - unR)) / \
+         (rL * (SL - unL) - rR * (SR - unR))
+    def flux_and_star(r, un, ut, p, S):
+        E = p / (GAM - 1) + 0.5 * r * (un * un + ut * ut)
+        Q = np.array([r, r * un, r * ut, E])
+        F = np.array([r * un, r * un * un + p, r * un * ut, (E + p) * un])
+        c = r * (S - un) / (S - Ss)
+        Qs = np.array([c, c * Ss, c * ut,
+                       c * (E / r + (Ss - un) * (Ss + p / (r * (S - un))))])
+        return F + S * (Qs - Q)
+    FL = flux_and_star(rL, unL, utL, pL, SL)
+    FR = flux_and_star(rR, unR, utR, pR, SR)
+    return np.where(Ss >= 0, FL, FR)   # 低マッハでは常にスター領域
+
+def step(Q, dx, cfl, fix):
+    rho, u, v, p = to_prim(Q)
+    a = np.sqrt(GAM * p / rho)
+    dt = cfl * dx / np.max(np.abs(u) + np.abs(v) + 2 * a)
+    W = (rho, u, v, p)
+    Wx = [np.roll(w, -1, 0) for w in W]           # 右隣 (x面)
+    Fx = hllc_face((rho, u, v, p), (Wx[0], Wx[1], Wx[2], Wx[3]), fix)
+    Wy = [np.roll(w, -1, 1) for w in W]           # 上隣 (y面)
+    Gy = hllc_face((rho, v, u, p), (Wy[0], Wy[2], Wy[1], Wy[3]), fix)
+    Gy = Gy[[0, 2, 1, 3]]                         # (un,ut) → (u,v) の順に戻す
+    dQ = (Fx - np.roll(Fx, 1, 1)) + (Gy - np.roll(Gy, 1, 2))
+    return Q - dt / dx * dQ, dt
+
+def run_gresho(n, mach, fix, t_end=0.5, cfl=0.8):
+    rho, u, v, p = gresho(n, mach)
+    Q = to_cons(rho, u, v, p)
+    ke0 = np.sum(0.5 * rho * (u * u + v * v))
+    t, k, peak = 0.0, 0, 0.0
+    while t < t_end - 1e-12:
+        Q, dt = step(Q, 1.0 / n, cfl, fix)
+        t += dt; k += 1
+        if k >= 10:                     # 最初の数ステップの初期化ショックは除外
+            p = to_prim(Q)[3]
+            peak = max(peak, p.max() - p.min())   # ρ0 u_max² = 1 → そのまま正規化値
+    rho, u, v, p = to_prim(Q)
+    ke = np.sum(0.5 * rho * (u * u + v * v)) / ke0
+    return k, ke, peak
+
+print("exact dp/(rho u^2) = %.3f" % (4 * np.log(2) - 2))
+print(" Mach  scheme  steps  KE(t=0.5)/KE0  peak dp/(rho u^2)")
+for mach in (0.1, 0.03, 0.01):
+    for fix in (False, True):
+        k, ke, dp = run_gresho(32, mach, fix)
+        print("%5.2f  %-6s  %5d  %13.3f  %17.3f"
+              % (mach, "fix" if fix else "HLLC", k, ke, dp))
+```
+
+```text
+exact dp/(rho u^2) = 0.773
+ Mach  scheme  steps  KE(t=0.5)/KE0  peak dp/(rho u^2)
+ 0.10  HLLC      418          0.413              0.958
+ 0.10  fix       426          0.818              0.819
+ 0.03  HLLC     1349          0.429              1.875
+ 0.03  fix      1358          0.837              0.859
+ 0.01  HLLC     4015          0.436              5.661
+ 0.01  fix      4025          0.842              1.138
+```
+
+上のコードをブラウザで実際に動かしてみましょう。左が元の HLLC、右が補正版です。2つの計算が同じステップ数で並んで進みます。
+
+<GreshoLowMachRace />
+
+Mach を0.005まで下げると左パネルが赤と青で飽和し、peak dp が11を超えます(補正版は1.9)。格子を48に上げても HLLC の KE/KE0 は0.46にとどまり、補正版だけが0.89まで上がります。
+
+## 数字を読む:5.661、0.436、そして4015
+
+**圧力変動。** 元の HLLC の最大圧力幅は 0.958 → 1.875 → 5.661 と増えます。マッハ数が1/10になると5.9倍です。理論の $1/M$(10倍)に届かないのは、1次スキームの大きな散逸が音波の一部を削るためです。補正版は 0.819 → 0.859 → 1.138 で、厳密解0.773の近くにとどまります。
+
+**運動エネルギー。** 元の HLLC は $t = 0.5$ で運動エネルギーの57%を失います。補正版は16%だけです。興味深いことに、この損失はマッハ数にほとんど依存しません(0.413、0.429、0.436)。この格子では接線速度ジャンプによる散逸が支配的だからです。補正は接線ジャンプにも $f$ を掛けるので、その散逸も減らします。
+
+**ステップ数。** 418 → 1349 → 4015。時間刻みは依然として音速が決めます。補正は精度を直すだけで、陽解法の CFL コスト $1/M$ はそのままです。論文も時間積分には陽解法を使っています。
+
+## この再現と論文との距離
+
+論文のノズル試験は水–空気混合物(空気体積分率 $10^{-3}$)、100×25格子、$M_0 = 0.01, 0.005, 0.001$ です。元の HLLC は対称ノズルで非対称な圧力場を出し、補正後は準1次元厳密解と一致しました。圧力変動が $M^2$ で減る傾きも両対数グラフで示されています。
+
+この記事の再現は単相の理想気体だけです。相ごとの状態方程式、圧力緩和、体積分率の移流はすべて省きました。補正はリーマンソルバー内の速度にしか作用しないので、核心の効果は単相でもそのまま見えます。ただし水のように stiffened gas の音速が大きい相では $f$ がさらに小さくなります。その分、効果もより大きく出るはずです。
+
+もう1つ欠けているものがあります。低マッハ補正はチェッカーボード(1セルおきに振動する圧力モード)の抑制力を弱めることが知られています。元の $\rho a \Delta u$ 項がそのモードを抑える役割も担っていたからです。1次の滑らかな渦では表に出ませんでした。
+
+## 低マッハ HLLC を直すとき、f(M) の次に開く場所
+
+第一に、$f$ の計算に使うマッハ数がセル値か面値かを確認します。第二に、2次再構成を使う場合は、再構成後の面速度に補正を掛けます。第三に、時間刻みを見ます。出力の4015ステップが示すとおり、精度を直してもコストは残ります。そのコストまで下げるには、前の2つのレビューで扱った半陰的・緩和手法と組み合わせる必要があります。
