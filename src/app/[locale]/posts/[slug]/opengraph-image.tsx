@@ -1,30 +1,11 @@
 import { ImageResponse } from 'next/og'
 import { allPosts } from 'contentlayer/generated'
 import { LOCALES } from '@/lib/i18n'
+import { loadOgFont as loadFont, ogSafeText } from '@/lib/og'
 
 export const dynamic = 'force-static'
 export const alt = "Younglin's CFD Blog post"
 
-// CJK 글리프 (한국어/일본어/중국어) 렌더링용 폰트.
-// @vercel/og(satori)는 기본 폰트로 CJK를 그릴 수 없어 'tofu'(□)가 표시됨.
-// Google Fonts CDN에서 변형 wght 폰트 binary를 한 번만 fetch하여 모듈 캐시.
-const FONT_URLS: Record<string, string> = {
-  ko: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-kr@latest/korean-700-normal.woff',
-  ja: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-jp@latest/japanese-700-normal.woff',
-  zh: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-sc@latest/chinese-simplified-700-normal.woff',
-}
-const FONT_CACHE: Record<string, Promise<ArrayBuffer | null>> = {}
-
-async function loadFont(locale: string): Promise<ArrayBuffer | null> {
-  const url = FONT_URLS[locale]
-  if (!url) return null
-  if (!FONT_CACHE[locale]) {
-    FONT_CACHE[locale] = fetch(url)
-      .then((r) => (r.ok ? r.arrayBuffer() : null))
-      .catch(() => null)
-  }
-  return FONT_CACHE[locale]
-}
 
 const LOCALE_BADGE: Record<string, { label: string; color: string }> = {
   ko: { label: 'KO · 한국어', color: '#fbbf24' },
@@ -55,8 +36,8 @@ export default async function Image({ params }: { params: Promise<{ locale: stri
   const post =
     allPosts.find((p) => p.locale === locale && p.slug === slug) ??
     allPosts.find((p) => p.locale === 'ko' && p.slug === slug)
-  const title = post?.title ?? "Younglin's CFD Blog"
-  const description = post?.description ?? FALLBACK_DESC[locale] ?? FALLBACK_DESC.en
+  const title = ogSafeText(post?.title ?? "Younglin's CFD Blog")
+  const description = ogSafeText(post?.description ?? FALLBACK_DESC[locale] ?? FALLBACK_DESC.en)
   const tags = post?.tags?.slice(0, 3) ?? []
   const badge = LOCALE_BADGE[locale] ?? LOCALE_BADGE.en
 

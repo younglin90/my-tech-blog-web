@@ -164,8 +164,11 @@ frontmatter·본문만 새로 쓰고, import·수식·코드블록·출력블록
 ## 6. 검증 — push 전 게이트
 ```bash
 node scripts/verify-post-set.mjs {DATE}-{slug} --run   # 5 locale 정합 + 코드블록 실제 실행
-(set -o pipefail; npm run build 2>&1 | tail -20)          # 빌드 실패 상태를 유지하고 로그는 마지막 20줄만 표시
+(set -o pipefail; NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 npm run build 2>&1 | tail -20)
 ```
+- `NODE_OPTIONS` 없이 돌리면 클라우드 세션에서 `Running TypeScript` 단계가 OOM(exit 137)으로 죽는 일이 잦다.
+  죽은 뒤에는 고아 `jest-worker`가 수십 초 남아 메모리를 잡으므로 `pgrep -f jest-worker`가 빌 때까지 기다렸다 재실행.
+- OG 이미지는 네트워크 없이 빌드된다(CJK 폰트 `assets/og-fonts/`, 이모지 문자는 `ogSafeText`로 치환).
 둘 다 통과해야 push. 실패하면 고치고 재실행. **깨진 상태로 main push 절대 금지.**
 
 ### Workers 요청 예산 — push 전 확인

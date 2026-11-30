@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { ReactElement } from 'react'
 
 // OG 카드 공통 부품. tags/about/home/post의 기존 카드와 같은 톤을 유지하면서
@@ -15,25 +17,41 @@ export const LOCALE_BADGE: Record<string, { label: string; color: string }> = {
   es: { label: 'ES · Español', color: '#22d3ee' },
 }
 
-const FONT_URLS: Record<string, string> = {
-  ko: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-kr@latest/korean-700-normal.woff',
-  ja: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-jp@latest/japanese-700-normal.woff',
-  zh: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-sc@latest/chinese-simplified-700-normal.woff',
+// CJK 폰트는 저장소에 둔다(assets/og-fonts, @fontsource 5.3.1에서 복사, SIL OFL).
+// 빌드 중 CDN에서 받으면, 네트워크가 막힌 환경에서는 satori가 동적 폰트 로딩에 실패해 빌드 전체가 멈춘다.
+const FONT_FILES: Record<string, string> = {
+  ko: 'noto-sans-kr-korean-700-normal.woff',
+  ja: 'noto-sans-jp-japanese-700-normal.woff',
+  zh: 'noto-sans-sc-chinese-simplified-700-normal.woff',
 }
 const FONT_CACHE: Record<string, Promise<ArrayBuffer | null>> = {}
 
-/** CJK 글리프가 tofu로 깨지지 않도록 locale별 웹폰트를 한 번만 받아 캐시한다. */
-export async function ogFonts(locale: string) {
-  const url = FONT_URLS[locale]
-  if (!url) return undefined
+/** locale별 CJK 폰트 바이너리를 한 번만 읽어 캐시한다. CJK가 아닌 locale은 null. */
+export function loadOgFont(locale: string): Promise<ArrayBuffer | null> {
+  const file = FONT_FILES[locale]
+  if (!file) return Promise.resolve(null)
   if (!FONT_CACHE[locale]) {
-    FONT_CACHE[locale] = fetch(url)
-      .then((r) => (r.ok ? r.arrayBuffer() : null))
-      .catch(() => null)
+    FONT_CACHE[locale] = readFile(join(process.cwd(), 'assets', 'og-fonts', file)).then(
+      (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+    )
   }
-  const data = await FONT_CACHE[locale]
+  return FONT_CACHE[locale]
+}
+
+/** CJK 글리프가 tofu로 깨지지 않도록 satori `fonts` 옵션을 만든다. */
+export async function ogFonts(locale: string) {
+  const data = await loadOgFont(locale)
   if (!data) return undefined
   return [{ name: 'Noto Sans CJK', data, style: 'normal' as const, weight: 700 as const }]
+}
+
+// satori는 폰트에 없는 이모지 문자를 jsdelivr의 twemoji로 받아오며, 그 fetch 실패는 잡지 않는다.
+// 네트워크가 막힌 빌드에서도 멈추지 않도록 OG 텍스트의 이모지 분류 문자를 일반 기호로 바꾸거나 지운다.
+const EMOJI_TEXT_MAP: Record<string, string> = { '↔': '–', '↕': '|', '©': '(c)', '®': '(R)', '™': 'TM' }
+export function ogSafeText(text: string): string {
+  return text
+    .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}]/gu, (c) => EMOJI_TEXT_MAP[c] ?? '')
+    .replace(/[\uFE0F\u200D]/g, '')
 }
 
 interface FrameProps {
@@ -48,7 +66,9 @@ interface FrameProps {
   stat?: string
 }
 
-export function OgFrame({ locale, command, title, subtitle, chips = [], stat }: FrameProps): ReactElement {
+export function OgFrame({ locale, command, title: rawTitle, subtitle: rawSubtitle, chips = [], stat }: FrameProps): ReactElement {
+  const title = ogSafeText(rawTitle)
+  const subtitle = rawSubtitle === undefined ? undefined : ogSafeText(rawSubtitle)
   const badge = LOCALE_BADGE[locale] ?? LOCALE_BADGE.en
   const titleSize = title.length > 46 ? 54 : title.length > 28 ? 68 : 84
 

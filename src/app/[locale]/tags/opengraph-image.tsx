@@ -1,5 +1,6 @@
 import { ImageResponse } from 'next/og'
 import { LOCALES } from '@/lib/i18n'
+import { loadOgFont as loadFont } from '@/lib/og'
 import { allPosts } from 'contentlayer/generated'
 
 export const dynamic = 'force-static'
@@ -17,20 +18,6 @@ const PAGE_TITLE: Record<string, string> = {
   ko: '태그', en: 'Tags', ja: 'タグ', zh: '标签', es: 'Etiquetas',
 }
 
-const FONT_URLS: Record<string, string> = {
-  ko: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-kr@latest/korean-700-normal.woff',
-  ja: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-jp@latest/japanese-700-normal.woff',
-  zh: 'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-sc@latest/chinese-simplified-700-normal.woff',
-}
-const FONT_CACHE: Record<string, Promise<ArrayBuffer | null>> = {}
-async function loadFont(locale: string): Promise<ArrayBuffer | null> {
-  const url = FONT_URLS[locale]
-  if (!url) return null
-  if (!FONT_CACHE[locale]) {
-    FONT_CACHE[locale] = fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
-  }
-  return FONT_CACHE[locale]
-}
 
 export function generateStaticParams() {
   return LOCALES.map((locale) => ({ locale }))
