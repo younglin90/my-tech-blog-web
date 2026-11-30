@@ -73,6 +73,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "BurgersEntropyGlitch": lazyViz(() => import("@/components/post-viz/2026-07-13-roe-approximate-riemann-solver-entropy-fix/BurgersEntropyGlitch").then((m) => ({ default: m.BurgersEntropyGlitch }))),
   "BurgersImplicitNuRace": lazyViz(() => import("@/components/post-viz/2026-11-20-fortran-implicit-none-viscosity-truncated-to-zero/BurgersImplicitNuRace").then((m) => ({ default: m.BurgersImplicitNuRace }))),
   "BurgersShockBirth": lazyViz(() => import("@/components/post-viz/2026-05-01-burgers-characteristics-shock-formation/BurgersShockBirth").then((m) => ({ default: m.BurgersShockBirth }))),
+  "BvhRebuildPolicyRace": lazyViz(() => import("@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRebuildPolicyRace").then((m) => ({ default: m.BvhRebuildPolicyRace }))),
+  "BvhRefitBoxStretchLab": lazyViz(() => import("@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRefitBoxStretchLab").then((m) => ({ default: m.BvhRefitBoxStretchLab }))),
   "CapillaryRiseExplorer": lazyViz(() => import("@/components/post-viz/2026-06-16-surface-tension-contact-angle-csf/CapillaryRiseExplorer").then((m) => ({ default: m.CapillaryRiseExplorer }))),
   "CapillaryStepConstraint": lazyViz(() => import("@/components/post-viz/2026-06-28-implicit-surface-tension-capillary-timestep/CapillaryStepConstraint").then((m) => ({ default: m.CapillaryStepConstraint }))),
   "CapillaryWaveAmplitudeTracer": lazyViz(() => import("@/components/post-viz/2026-08-30-implicit-surface-tension-timestep-window/CapillaryWaveAmplitudeTracer").then((m) => ({ default: m.CapillaryWaveAmplitudeTracer }))),
