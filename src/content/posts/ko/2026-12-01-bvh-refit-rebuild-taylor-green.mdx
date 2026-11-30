@@ -1,0 +1,224 @@
+---
+title: "트리를 한 번만 만들었더니 충돌 검사가 6.4배 늘었다 — 와류 속 입자의 BVH refit과 재구축 시점"
+date: 2026-12-01
+description: "와류 속 입자 300개의 BVH를 refit만 하자 t=3에서 상자 검사가 6.4배로 늘었다. 면적 합 2배에서 재구축하면 비용이 절반이다."
+tags: ["Bounding-Volume-Hierarchy", "Collision-Detection", "Computational-Geometry", "Algorithms", "FSI"]
+locale: ko
+slug: 2026-12-01-bvh-refit-rebuild-taylor-green
+takeaway: "refit은 틀리지 않지만 느려진다. 노드 상자 면적 합이 처음의 2배를 넘을 때만 트리를 다시 지으면 매 스텝 재구축보다 싸고, refit만 하는 것보다 2배 빠르다."
+draft: false
+---
+import { BvhRefitBoxStretchLab } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRefitBoxStretchLab'
+import { BvhRebuildPolicyRace } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRebuildPolicyRace'
+
+## 매 스텝 트리를 새로 지어야 할까
+
+입자 연소 코드에 충돌 처리를 붙이던 날이었다. 이웃 탐색에 BVH(bounding volume hierarchy, 경계 상자를 나무처럼 겹쳐 쌓은 자료구조)를 썼다. 첫 스텝은 빨랐다. 그런데 시간이 갈수록 스텝당 시간이 조금씩 늘었다. 접촉 수는 그대로였다.
+
+원인은 트리를 처음에 한 번만 짓고 상자만 다시 맞춘 데 있었다. 이 방식을 refit이라 부른다. 이 글은 refit이 왜 정확하면서도 느려지는지 보여준다. 그리고 언제 트리를 다시 지어야 하는지 숫자 하나로 정하는 법을 다룬다. 실험 무대는 테일러–그린 와류(Taylor–Green vortex, 네 칸짜리 회전 셀이 반복되는 해석해 유동)다.
+
+## 브로드 페이즈: 4만 쌍을 수백 번으로 줄이는 두 갈래
+
+입자 $N$개의 충돌을 모두 검사하면 $N(N-1)/2$쌍이다. $N=300$이면 44,850쌍이다. 그래서 충돌 감지는 두 단계로 나뉜다. 브로드 페이즈(broad phase)가 "닿을지도 모르는" 쌍만 거른다. 내로 페이즈(narrow phase)가 그 쌍만 정밀하게 본다.
+
+브로드 페이즈에는 두 갈래가 있다. 하나는 공간 분할이다. 균일 격자나 옥트리(octree, 공간을 8등분씩 재귀로 쪼개는 트리)가 여기 속한다. 공간을 먼저 자르고 입자를 칸에 넣는다. 다른 하나는 체적 계층(BVH)이다. 입자를 먼저 묶고, 묶음마다 상자를 씌운다.
+
+차이는 무엇이 고정되느냐다. 공간 분할은 칸이 고정이고 입자가 칸 사이를 옮겨 다닌다. BVH는 묶음이 고정이고 상자가 입자를 따라 늘어난다. 균일 격자의 칸 크기 문제는 [DEM 섹터 크기 글](/ko/posts/2026-10-08-dem-sector-neighbor-search/)에서 다뤘다. 이 글은 BVH 쪽의 약점을 본다.
+
+아래 시뮬레이션에서 직접 조작해보자.
+
+<BvhRefitBoxStretchLab />
+
+Play를 누르면 같은 색 입자가 와류를 따라 길게 늘어진다. 상자도 함께 커져 서로 겹친다. "Rebuild tree every step"을 켜거나 "Rebuild now"를 누르면 상자가 다시 작아진다. 오른쪽 "overlapping box pairs"와 "AABB tests" 숫자를 비교해보자.
+
+## AABB 하나, 비교 네 번
+
+BVH의 각 노드는 AABB(axis-aligned bounding box, 좌표축에 나란한 직사각형 상자)를 가진다. 두 상자 $A$, $B$가 겹치지 않을 조건은 축마다 비교 하나다.
+
+$$
+A_{x,\min} > B_{x,\max} \;\lor\; B_{x,\min} > A_{x,\max} \;\lor\; A_{y,\min} > B_{y,\max} \;\lor\; B_{y,\min} > A_{y,\max}
+$$
+
+$A_{x,\min}$은 상자 $A$의 $x$ 최솟값이다. 넷 중 하나라도 참이면 두 상자 아래의 모든 입자 쌍을 한꺼번에 버린다. 이 가지치기가 BVH의 전부다.
+
+자기 충돌 질의는 루트 쌍 $(0,0)$에서 출발한다. 겹치는 노드 쌍만 자식으로 내려간다. 리프 둘이 만나면 그 안의 입자끼리만 거리를 잰다. 비용은 결국 "겹친다고 판정된 노드 쌍의 수"가 정한다.
+
+## 트리는 위상, 상자는 기하
+
+refit은 트리의 모양(어느 입자가 어느 리프에 속하는지)을 그대로 둔다. 리프 상자를 입자 위치로 다시 계산한다. 부모 상자는 두 자식 상자의 합집합으로 올린다. 비용은 $O(N)$이다. 정렬이 필요 없다.
+
+refit은 틀리지 않는다. 모든 상자가 여전히 자기 입자를 다 감싸기 때문이다. 놓치는 접촉은 없다. 문제는 묶음이 더는 이웃이 아니라는 점이다. 처음에 가까웠던 입자 넷이 와류를 따라 흩어진다. 그러면 그 리프의 상자가 영역을 가로지를 만큼 커진다. 큰 상자는 많은 상자와 겹친다. 겹침마다 검사가 한 번씩 더 든다.
+
+얼마나 빨리 흩어질까. 테일러–그린 셀의 모서리 $(0,0)$ 근처에서 속도는 $u \approx \pi x$, $v \approx -\pi y$다. 여기를 지나는 두 입자의 간격은 $e^{\pi t}$로 벌어진다. 입자가 항상 모서리에 머무르지는 않는다. 그래도 묶음은 지수적으로 찢어진다.
+
+## 상자 면적 합이 비용을 예고하는 이유
+
+질의 비용을 가늠하는 고전적인 방법이 SAH(surface area heuristic, 표면적 휴리스틱)다. 아무 곳에나 놓인 작은 상자가 노드 $n$과 겹칠 확률은 그 노드의 면적 $A(n)$에 비례한다. 그래서 기대 검사 수는 대략 다음에 비례한다.
+
+$$
+C \propto \sum_{n \in \text{tree}} \frac{A(n)}{A(\text{root})}
+$$
+
+$A(\text{root})$는 루트 상자 면적이다. 3차원이면 면적 대신 표면적을 쓴다. 이 식이 재구축 신호를 준다. 노드 면적 합 $\sum A(n)$이 지을 때의 몇 배가 되었는지 보면 된다. refit 중에도 면적 합은 $O(N)$으로 바로 구해진다.
+
+## 코드: 테일러–그린 셀에 입자 300개, 정책 세 가지
+
+입자 300개를 $(0,1)^2$ 셀에 뿌린다. 반지름은 $R=0.008$이다. 속도장은 $u=\sin\pi x\cos\pi y$, $v=-\cos\pi x\sin\pi y$다. RK2로 $\Delta t=0.02$씩 150스텝($t=3$) 전진한다. 매 스텝 자기 충돌 질의를 돌리며 상자 겹침 검사 수를 센다. 정책은 셋이다. refit만, 매 스텝 재구축, 면적 합이 2배를 넘을 때만 재구축.
+
+```python
+import math, random
+
+N, R, LEAF = 300, 0.008, 4
+DT, STEPS = 0.02, 150
+
+def tg_velocity(x, y):
+    # Taylor-Green 와류 셀 (0,1)^2: 벽에서 법선 속도 0
+    return (math.sin(math.pi*x)*math.cos(math.pi*y),
+            -math.cos(math.pi*x)*math.sin(math.pi*y))
+
+def advect(P):
+    # RK2 중점법
+    Q = []
+    for x, y in P:
+        u, v = tg_velocity(x, y)
+        u, v = tg_velocity(x + 0.5*DT*u, y + 0.5*DT*v)
+        Q.append((x + DT*u, y + DT*v))
+    return Q
+
+def box_of(P, ids):
+    xs = [P[i][0] for i in ids]; ys = [P[i][1] for i in ids]
+    return [min(xs)-R, min(ys)-R, max(xs)+R, max(ys)+R]
+
+BUILD_WORK = [0]   # 재구축 비용: 정렬에 들어간 원소 수의 합
+
+def build_bvh(P):
+    # 위에서 아래로: 긴 축의 중앙값에서 자른다. 노드 = [box, left, right, items]
+    nodes = []
+    def rec(ids):
+        k = len(nodes); nodes.append(None)
+        BUILD_WORK[0] += len(ids)
+        b = box_of(P, ids)
+        if len(ids) <= LEAF:
+            nodes[k] = [b, -1, -1, ids]; return k
+        ax = 0 if b[2]-b[0] >= b[3]-b[1] else 1
+        ids = sorted(ids, key=lambda i: P[i][ax])
+        m = len(ids)//2
+        a = rec(ids[:m]); c = rec(ids[m:])
+        nodes[k] = [b, a, c, None]; return k
+    rec(list(range(len(P))))
+    return nodes
+
+def refit(nodes, P):
+    # 트리 모양은 그대로, 상자만 아래에서 위로 다시 맞춘다 (자식 인덱스 > 부모)
+    for n in reversed(nodes):
+        if n[3] is not None:
+            n[0] = box_of(P, n[3])
+        else:
+            a, c = nodes[n[1]][0], nodes[n[2]][0]
+            n[0] = [min(a[0], c[0]), min(a[1], c[1]), max(a[2], c[2]), max(a[3], c[3])]
+
+def area_sum(nodes):
+    return sum((b[2]-b[0])*(b[3]-b[1]) for b, *_ in nodes)
+
+def self_query(nodes, P):
+    # 동시 하강: 상자 겹침 검사 수와 실제 접촉 쌍 수
+    tests = hits = 0
+    stack = [(0, 0)]
+    while stack:
+        i, j = stack.pop()
+        A, B = nodes[i], nodes[j]
+        if i != j:
+            tests += 1
+            a, b = A[0], B[0]
+            if a[0] > b[2] or b[0] > a[2] or a[1] > b[3] or b[1] > a[3]:
+                continue
+        la, lb = A[3] is not None, B[3] is not None
+        if la and lb:
+            for s, u in enumerate(A[3]):
+                for v in (A[3][s+1:] if i == j else B[3]):
+                    dx = P[u][0]-P[v][0]; dy = P[u][1]-P[v][1]
+                    if dx*dx + dy*dy < 4*R*R:
+                        hits += 1
+        elif i == j:
+            stack += [(A[1], A[1]), (A[2], A[2]), (A[1], A[2])]
+        elif la or (not lb and (B[0][2]-B[0][0])*(B[0][3]-B[0][1]) >
+                    (A[0][2]-A[0][0])*(A[0][3]-A[0][1])):
+            stack += [(i, B[1]), (i, B[2])]
+        else:
+            stack += [(A[1], j), (A[2], j)]
+    return tests, hits
+
+random.seed(7)
+P0 = [(0.05 + 0.9*random.random(), 0.05 + 0.9*random.random()) for _ in range(N)]
+
+def run(policy, thresh=2.0):
+    P = P0[:]; BUILD_WORK[0] = 0
+    nodes = build_bvh(P); a0 = area_sum(nodes)
+    total, builds, log = 0, 1, []
+    for s in range(STEPS + 1):
+        if s > 0:
+            P = advect(P)
+            if policy == "rebuild":
+                nodes = build_bvh(P); builds += 1
+            else:
+                refit(nodes, P)
+                if policy == "adaptive" and area_sum(nodes) > thresh*a0:
+                    nodes = build_bvh(P); a0 = area_sum(nodes); builds += 1
+        t, h = self_query(nodes, P)
+        total += t
+        if s % 25 == 0:
+            log.append((s*DT, t, h, area_sum(nodes)/a0))
+    return total, builds, log, BUILD_WORK[0]
+
+print(f"N={N}, brute-force pairs per step = {N*(N-1)//2}")
+res = {pol: run(pol) for pol in ["refit", "rebuild", "adaptive"]}
+print(" t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio")
+for a, b in zip(res["refit"][2], res["rebuild"][2]):
+    print(f"{a[0]:3.1f}  {a[1]:11d}  {b[1]:13d}  {a[1]/b[1]:5.2f}  {a[2]:10d}/{b[2]:<10d}  {a[3]:9.2f}")
+print("policy     total_tests  builds  build_work  tests+build")
+for pol in res:
+    t, b, _, w = res[pol]
+    print(f"{pol:9s}  {t:11d}  {b:6d}  {w:10d}  {t+w:11d}")
+```
+
+```text
+N=300, brute-force pairs per step = 44850
+ t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio
+0.0          459            459   1.00          35/35               1.00
+0.5          625            483   1.29          39/39               1.36
+1.0         1015            557   1.82          35/35               1.70
+1.5         1407            471   2.99          31/31               2.29
+2.0         2315            495   4.68          33/33               3.12
+2.5         2653            491   5.40          32/32               4.08
+3.0         3515            551   6.38          29/29               4.94
+policy     total_tests  builds  build_work  tests+build
+refit           249731       1        2320       252051
+rebuild          79017     151      350320       429337
+adaptive        121039       3        6960       127999
+```
+
+위 코드를 브라우저에서 직접 돌려보자.
+
+<BvhRebuildPolicyRace />
+
+기본값에서 refit/rebuild 비는 $t=3$에 6배 남짓이 나온다. 난수 생성기가 달라 출력 블록과 소수점 아래가 조금 다르다. 입자 수 $N$이나 리프 크기를 바꾸면 세 정책의 "tests+build" 순위가 어떻게 바뀌는지 보자. 재구축 기준을 1.1배까지 낮추면 adaptive가 rebuild 쪽으로 다가간다.
+
+## 출력 읽기: 6.38배, 151번, 그리고 3번
+
+첫째, 접촉 수는 매 줄 refit과 재구축이 같다(35/35, 29/29). refit은 정확하다. 차이는 속도뿐이다.
+
+둘째, refit의 검사 수는 459에서 3,515로 늘었다. 재구축은 459에서 551 사이를 오간다. $t=3$에서 6.38배다. 같은 시점의 면적 비는 4.94다. 검사 수와 면적 합이 함께 오른다. SAH 식이 말한 그대로다.
+
+셋째, 매 스텝 재구축은 검사 합이 가장 작다(79,017). 대신 151번 지으며 정렬에 350,320개 원소를 넘긴다. adaptive는 3번만 지었다. 검사 121,039에 빌드 6,960이다. 합은 127,999로 refit만(252,051)의 절반이다.
+
+단, 빌드 작업량과 상자 검사는 같은 단위가 아니다. 원소 하나를 정렬하는 비용과 상자 하나를 검사하는 비용의 비는 구현마다 다르다. 그래도 결론은 크게 흔들리지 않는다. 재구축이 질의 몇 스텝치 비용이라면, 드물게 짓는 쪽이 이긴다.
+
+## 이 장난감이 덜어낸 것
+
+실제 코드와 다른 점이 셋 있다. 첫째, 2차원이고 입자 크기가 모두 같다. 크기가 제각각이면 큰 입자의 상자가 처음부터 넓다. 둘째, 중앙값 분할만 썼다. SAH로 분할면을 고르면 처음 트리가 더 좋다. 그래도 refit의 열화는 똑같이 일어난다. 셋째, 재구축을 통째로 했다. 실무에서는 상자가 가장 많이 부푼 부분 트리만 다시 짓거나, 노드를 회전(tree rotation)시켜 고친다.
+
+FSI에서는 상황이 조금 다르다. 구조 표면의 삼각형은 서로 연결되어 있어 와류처럼 찢어지지 않는다. 그래서 refit이 오래 버틴다. 반대로 액적·입자처럼 서로 묶이지 않은 물체는 빨리 열화된다. 같은 BVH라도 refit 수명은 대상의 위상이 정한다. 상자를 통과하는 빠른 물체 문제는 [연속 충돌 감지 글](/ko/posts/2026-06-08-continuous-collision-detection-inclusion-bisection/)에서 따로 다뤘다.
+
+## 다음 입자 코드에서 트리를 다시 지을 신호
+
+refit 루프 안에 면적 합 한 줄을 넣자. 지을 때의 값을 기억하고, 매 스텝 비를 찍는다. 이 비가 2 근처를 넘으면 재구축한다. 기준 2는 이 실험의 값이다. 재구축이 비싼 코드라면 기준을 올리고, 싸면 내린다. 어느 쪽이든 "매 스텝"과 "한 번만"은 둘 다 정답이 아니다.

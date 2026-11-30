@@ -1,0 +1,224 @@
+---
+title: "Construir el árbol una sola vez multiplicó por 6,4 las pruebas de colisión — refit y reconstrucción de BVH para partículas en un vórtice"
+date: 2026-12-01
+description: "Con solo refit de BVH, 300 partículas en un vórtice de Taylor–Green multiplicaron por 6,4 las pruebas AABB en t=3. Reconstruir al duplicarse el área lo reduce a la mitad."
+tags: ["Bounding-Volume-Hierarchy", "Collision-Detection", "Computational-Geometry", "Algorithms", "FSI"]
+locale: es
+slug: 2026-12-01-bvh-refit-rebuild-taylor-green
+takeaway: "El refit nunca pierde un contacto, pero se vuelve lento. Reconstruir solo cuando la suma de áreas de las cajas supera el doble del valor inicial es más barato que reconstruir en cada paso y el doble de rápido que solo hacer refit."
+draft: false
+---
+import { BvhRefitBoxStretchLab } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRefitBoxStretchLab'
+import { BvhRebuildPolicyRace } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRebuildPolicyRace'
+
+## ¿Hay que reconstruir el árbol en cada paso?
+
+Era el día de añadir colisiones a un código de combustión de partículas. La búsqueda de vecinos usaba una BVH (bounding volume hierarchy: cajas anidadas dentro de cajas, como un árbol). El primer paso fue rápido. Luego cada paso tardó un poco más. El número de contactos no cambiaba.
+
+La causa: el árbol se construyó una vez y después solo se reajustaron las cajas. Ese método se llama refit. Este artículo muestra por qué el refit sigue siendo exacto y aun así se vuelve lento. También propone un número para decidir cuándo reconstruir. El banco de pruebas es el vórtice de Taylor–Green (un flujo analítico de celdas que giran en sentidos opuestos).
+
+## Fase amplia: dos caminos para pasar de 44 850 pares a unos cientos
+
+Revisar todos los pares entre $N$ partículas exige $N(N-1)/2$ pruebas. Con $N=300$ son 44 850 pares. Por eso la detección de colisiones se divide en dos. La fase amplia (broad phase) filtra los pares que *podrían* tocarse. La fase fina (narrow phase) examina solo esos pares con detalle.
+
+La fase amplia tiene dos familias. Una es la partición espacial. Aquí entran las mallas uniformes y los octrees (árboles que dividen el espacio en ocho hijos de forma recursiva). Primero se corta el espacio y luego se colocan las partículas en las celdas. La otra es la jerarquía de volúmenes envolventes. Primero se agrupan las partículas y luego se envuelve cada grupo en una caja.
+
+La diferencia está en qué queda fijo. En la partición espacial las celdas son fijas y las partículas migran entre ellas. En una BVH los grupos son fijos y las cajas se estiran siguiendo a las partículas. El problema del tamaño de celda en mallas uniformes se trató en el [artículo sobre el tamaño de sector en DEM](/es/posts/2026-10-08-dem-sector-neighbor-search/). Aquí se examina el punto débil de la BVH.
+
+Conviene manipular la simulación de abajo.
+
+<BvhRefitBoxStretchLab />
+
+Al pulsar Play, las partículas del mismo color se alargan siguiendo el vórtice. Sus cajas crecen y empiezan a solaparse. Al activar "Rebuild tree every step" o pulsar "Rebuild now", las cajas vuelven a encogerse. Compara las lecturas "overlapping box pairs" y "AABB tests".
+
+## Una AABB, cuatro comparaciones
+
+Cada nodo de la BVH guarda una AABB (axis-aligned bounding box, caja alineada con los ejes). Dos cajas $A$ y $B$ son disjuntas cuando se cumple una comparación por lado.
+
+$$
+A_{x,\min} > B_{x,\max} \;\lor\; B_{x,\min} > A_{x,\max} \;\lor\; A_{y,\min} > B_{y,\max} \;\lor\; B_{y,\min} > A_{y,\max}
+$$
+
+$A_{x,\min}$ es el $x$ mínimo de la caja $A$. Si cualquiera de las cuatro es cierta, se descartan de golpe todos los pares de partículas bajo ambas cajas. Esa poda es toda la razón de ser de una BVH.
+
+Una consulta de autocolisión parte del par raíz $(0,0)$. Solo los pares de nodos que se solapan descienden a sus hijos. Cuando se encuentran dos hojas, solo se miden distancias entre sus partículas. El costo lo fija el número de pares de nodos que resultan solapados.
+
+## El árbol es topología, las cajas son geometría
+
+El refit conserva la forma del árbol: qué partícula pertenece a qué hoja. Las cajas de las hojas se recalculan con las posiciones actuales. Cada caja padre pasa a ser la unión de sus dos hijas. El costo es $O(N)$, sin ordenamiento.
+
+El refit nunca se equivoca. Cada caja sigue envolviendo todas sus partículas, así que no se pierde ningún contacto. El problema es que los grupos dejan de ser vecinos. Cuatro partículas que empezaron juntas se separan a lo largo del vórtice. Su caja de hoja crece hasta cruzar el dominio. Una caja grande se solapa con muchas otras, y cada solapamiento es una prueba más.
+
+¿Qué tan rápido se desgarran los grupos? Cerca de la esquina $(0,0)$ de una celda de Taylor–Green, $u \approx \pi x$ y $v \approx -\pi y$. Dos partículas que pasan por ahí se separan como $e^{\pi t}$. Las partículas no permanecen siempre en la esquina. Aun así, los grupos se desgarran de forma exponencial.
+
+## Por qué el área total de las cajas anticipa el costo
+
+El modelo de costo clásico es la SAH (surface area heuristic, heurística de área superficial). Una caja pequeña colocada al azar se solapa con el nodo $n$ con probabilidad proporcional a su área $A(n)$. Por tanto, el número esperado de pruebas es aproximadamente proporcional a
+
+$$
+C \propto \sum_{n \in \text{tree}} \frac{A(n)}{A(\text{root})}
+$$
+
+$A(\text{root})$ es el área de la caja raíz. En 3D se usa el área superficial. Esta fórmula da una señal de reconstrucción: comparar la suma de áreas $\sum A(n)$ con su valor al construir. Durante el refit esa suma cuesta solo $O(N)$.
+
+## Código: 300 partículas en una celda de Taylor–Green, tres políticas
+
+Se reparten 300 partículas en la celda $(0,1)^2$ con radio $R=0.008$. El campo de velocidad es $u=\sin\pi x\cos\pi y$, $v=-\cos\pi x\sin\pi y$. RK2 avanza 150 pasos de $\Delta t=0.02$ ($t=3$). En cada paso se ejecuta una consulta de autocolisión y se cuentan las pruebas AABB. Tres políticas: solo refit, reconstruir en cada paso y reconstruir solo cuando la suma de áreas supera 2 veces.
+
+```python
+import math, random
+
+N, R, LEAF = 300, 0.008, 4
+DT, STEPS = 0.02, 150
+
+def tg_velocity(x, y):
+    # celda de vórtice de Taylor-Green (0,1)^2: velocidad normal nula en las paredes
+    return (math.sin(math.pi*x)*math.cos(math.pi*y),
+            -math.cos(math.pi*x)*math.sin(math.pi*y))
+
+def advect(P):
+    # RK2 de punto medio
+    Q = []
+    for x, y in P:
+        u, v = tg_velocity(x, y)
+        u, v = tg_velocity(x + 0.5*DT*u, y + 0.5*DT*v)
+        Q.append((x + DT*u, y + DT*v))
+    return Q
+
+def box_of(P, ids):
+    xs = [P[i][0] for i in ids]; ys = [P[i][1] for i in ids]
+    return [min(xs)-R, min(ys)-R, max(xs)+R, max(ys)+R]
+
+BUILD_WORK = [0]   # costo de reconstrucción: total de elementos ordenados
+
+def build_bvh(P):
+    # de arriba abajo: cortar en la mediana del eje más largo. nodo = [box, left, right, items]
+    nodes = []
+    def rec(ids):
+        k = len(nodes); nodes.append(None)
+        BUILD_WORK[0] += len(ids)
+        b = box_of(P, ids)
+        if len(ids) <= LEAF:
+            nodes[k] = [b, -1, -1, ids]; return k
+        ax = 0 if b[2]-b[0] >= b[3]-b[1] else 1
+        ids = sorted(ids, key=lambda i: P[i][ax])
+        m = len(ids)//2
+        a = rec(ids[:m]); c = rec(ids[m:])
+        nodes[k] = [b, a, c, None]; return k
+    rec(list(range(len(P))))
+    return nodes
+
+def refit(nodes, P):
+    # se conserva la forma del árbol, solo se reajustan las cajas de abajo arriba (hijo > padre)
+    for n in reversed(nodes):
+        if n[3] is not None:
+            n[0] = box_of(P, n[3])
+        else:
+            a, c = nodes[n[1]][0], nodes[n[2]][0]
+            n[0] = [min(a[0], c[0]), min(a[1], c[1]), max(a[2], c[2]), max(a[3], c[3])]
+
+def area_sum(nodes):
+    return sum((b[2]-b[0])*(b[3]-b[1]) for b, *_ in nodes)
+
+def self_query(nodes, P):
+    # descenso simultáneo: pruebas de solape de cajas y pares en contacto reales
+    tests = hits = 0
+    stack = [(0, 0)]
+    while stack:
+        i, j = stack.pop()
+        A, B = nodes[i], nodes[j]
+        if i != j:
+            tests += 1
+            a, b = A[0], B[0]
+            if a[0] > b[2] or b[0] > a[2] or a[1] > b[3] or b[1] > a[3]:
+                continue
+        la, lb = A[3] is not None, B[3] is not None
+        if la and lb:
+            for s, u in enumerate(A[3]):
+                for v in (A[3][s+1:] if i == j else B[3]):
+                    dx = P[u][0]-P[v][0]; dy = P[u][1]-P[v][1]
+                    if dx*dx + dy*dy < 4*R*R:
+                        hits += 1
+        elif i == j:
+            stack += [(A[1], A[1]), (A[2], A[2]), (A[1], A[2])]
+        elif la or (not lb and (B[0][2]-B[0][0])*(B[0][3]-B[0][1]) >
+                    (A[0][2]-A[0][0])*(A[0][3]-A[0][1])):
+            stack += [(i, B[1]), (i, B[2])]
+        else:
+            stack += [(A[1], j), (A[2], j)]
+    return tests, hits
+
+random.seed(7)
+P0 = [(0.05 + 0.9*random.random(), 0.05 + 0.9*random.random()) for _ in range(N)]
+
+def run(policy, thresh=2.0):
+    P = P0[:]; BUILD_WORK[0] = 0
+    nodes = build_bvh(P); a0 = area_sum(nodes)
+    total, builds, log = 0, 1, []
+    for s in range(STEPS + 1):
+        if s > 0:
+            P = advect(P)
+            if policy == "rebuild":
+                nodes = build_bvh(P); builds += 1
+            else:
+                refit(nodes, P)
+                if policy == "adaptive" and area_sum(nodes) > thresh*a0:
+                    nodes = build_bvh(P); a0 = area_sum(nodes); builds += 1
+        t, h = self_query(nodes, P)
+        total += t
+        if s % 25 == 0:
+            log.append((s*DT, t, h, area_sum(nodes)/a0))
+    return total, builds, log, BUILD_WORK[0]
+
+print(f"N={N}, brute-force pairs per step = {N*(N-1)//2}")
+res = {pol: run(pol) for pol in ["refit", "rebuild", "adaptive"]}
+print(" t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio")
+for a, b in zip(res["refit"][2], res["rebuild"][2]):
+    print(f"{a[0]:3.1f}  {a[1]:11d}  {b[1]:13d}  {a[1]/b[1]:5.2f}  {a[2]:10d}/{b[2]:<10d}  {a[3]:9.2f}")
+print("policy     total_tests  builds  build_work  tests+build")
+for pol in res:
+    t, b, _, w = res[pol]
+    print(f"{pol:9s}  {t:11d}  {b:6d}  {w:10d}  {t+w:11d}")
+```
+
+```text
+N=300, brute-force pairs per step = 44850
+ t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio
+0.0          459            459   1.00          35/35               1.00
+0.5          625            483   1.29          39/39               1.36
+1.0         1015            557   1.82          35/35               1.70
+1.5         1407            471   2.99          31/31               2.29
+2.0         2315            495   4.68          33/33               3.12
+2.5         2653            491   5.40          32/32               4.08
+3.0         3515            551   6.38          29/29               4.94
+policy     total_tests  builds  build_work  tests+build
+refit           249731       1        2320       252051
+rebuild          79017     151      350320       429337
+adaptive        121039       3        6960       127999
+```
+
+Ahora el código de arriba corre directamente en el navegador.
+
+<BvhRebuildPolicyRace />
+
+Con los valores por defecto, el cociente refit/rebuild queda algo por encima de 6 en $t=3$. El generador aleatorio es distinto, así que los decimales difieren un poco del bloque de salida. Al cambiar $N$ o el tamaño de hoja, se ve cómo cambia el orden de "tests+build" entre las tres políticas. Con el umbral en 1,1 veces, adaptive se acerca a rebuild.
+
+## Lectura de la salida: 6,38 veces, 151 construcciones y 3 construcciones
+
+Primero, el número de contactos coincide entre refit y reconstrucción en todas las filas (35/35, 29/29). El refit es exacto. Solo cambia la velocidad.
+
+Segundo, las pruebas del refit suben de 459 a 3515. La reconstrucción oscila entre 459 y 557. En $t=3$ la diferencia es de 6,38 veces. La razón de áreas en ese instante es 4,94. Pruebas y suma de áreas suben juntas, tal como dice el modelo SAH.
+
+Tercero, reconstruir en cada paso da el menor total de pruebas (79 017). Pero construye 151 veces y pasa 350 320 elementos por el ordenamiento. Adaptive construyó solo 3 veces: 121 039 pruebas más 6960 de construcción. El total, 127 999, es la mitad del refit solo (252 051).
+
+El trabajo de construcción y las pruebas de caja no tienen la misma unidad. La relación entre ordenar un elemento y probar una caja depende de la implementación. La conclusión se mantiene: si una reconstrucción cuesta unos pocos pasos de consulta, construir pocas veces gana.
+
+## Lo que este modelo de juguete deja fuera
+
+Hay tres diferencias con un código real. Primero, es 2D y todas las partículas tienen el mismo tamaño. Con tamaños mixtos, las partículas grandes empiezan con cajas anchas. Segundo, solo se usa división por mediana. Elegir los planos de corte con SAH da un árbol inicial mejor, pero el refit se degrada igual. Tercero, se reconstruye el árbol completo. En la práctica se reconstruyen solo los subárboles más inflados o se reparan nodos con rotaciones de árbol.
+
+En FSI la situación cambia un poco. Los triángulos de una superficie estructural están conectados, así que no se desgarran como las partículas de un vórtice. Allí el refit dura mucho más. Los cuerpos sin conexión, como gotas y partículas, se degradan rápido. La misma BVH, pero la topología de los objetos fija cuánto vive el refit. Los objetos rápidos que atraviesan cajas son otro problema, tratado en el [artículo sobre detección continua de colisiones](/es/posts/2026-06-08-continuous-collision-detection-inclusion-bisection/).
+
+## La señal de reconstrucción para el próximo código de partículas
+
+Basta añadir una línea al bucle de refit: la suma de áreas. Se guarda su valor al construir y se registra la razón en cada paso. Cuando supera aproximadamente 2, se reconstruye. Ese 2 sale de este experimento. Si reconstruir es caro en un código dado, conviene subirlo; si es barato, bajarlo. En cualquier caso, ni "en cada paso" ni "una sola vez" son la respuesta correcta.

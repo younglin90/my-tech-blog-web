@@ -1,0 +1,224 @@
+---
+title: "树只建一次,碰撞检测次数涨了6.4倍 — 涡中粒子的BVH refit与重建时机"
+date: 2026-12-01
+description: "在泰勒–格林涡中让300个粒子运动,BVH只做refit,到t=3时包围盒检测涨到6.4倍。面积和超过2倍时重建,总成本减半。"
+tags: ["Bounding-Volume-Hierarchy", "Collision-Detection", "Computational-Geometry", "Algorithms", "FSI"]
+locale: zh
+slug: 2026-12-01-bvh-refit-rebuild-taylor-green
+takeaway: "refit不会漏掉接触,但会越来越慢。只在节点包围盒面积和超过建树时的2倍时重建,比每步重建更省,比只做refit快一倍。"
+draft: false
+---
+import { BvhRefitBoxStretchLab } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRefitBoxStretchLab'
+import { BvhRebuildPolicyRace } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRebuildPolicyRace'
+
+## 每一步都要重建树吗
+
+那天在给颗粒燃烧代码加碰撞处理。邻居搜索用的是BVH(bounding volume hierarchy,把包围盒像树一样层层嵌套的数据结构)。第一步很快。可随着时间推进,每步耗时一点点变长。接触数却没变。
+
+原因是树只在开头建了一次,之后只重新调整包围盒。这种做法叫refit。本文说明refit为什么结果正确却越来越慢,并给出一个数字来决定何时重建。实验场景是泰勒–格林涡(Taylor–Green vortex,由反向旋转的单元周期排列构成的解析流动)。
+
+## 粗筛阶段:把4万对压到几百次的两条路
+
+$N$ 个粒子两两检查需要 $N(N-1)/2$ 对。$N=300$ 时是44,850对。所以碰撞检测分两步。粗筛阶段(broad phase)只挑出"可能接触"的对。精筛阶段(narrow phase)只对这些对做精确判断。
+
+粗筛有两大类。一类是空间划分。均匀网格和八叉树(octree,把空间递归地八等分的树)属于这类。先切空间,再把粒子放进格子。另一类是包围体层次(BVH)。先把粒子分组,再给每组套一个盒子。
+
+区别在于什么是固定的。空间划分中格子固定,粒子在格子间迁移。BVH中分组固定,盒子跟着粒子伸展。均匀网格的格子尺寸问题在[DEM扇区尺寸一文](/zh/posts/2026-10-08-dem-sector-neighbor-search/)中讨论过。本文看BVH一侧的弱点。
+
+在下面的模拟中亲手操作一下。
+
+<BvhRefitBoxStretchLab />
+
+按下Play,同色粒子沿涡被拉成长条。盒子随之变大并互相重叠。勾选"Rebuild tree every step"或点击"Rebuild now",盒子又会变小。对比右侧"overlapping box pairs"和"AABB tests"的数字。
+
+## 一个AABB,四次比较
+
+BVH的每个节点存一个AABB(axis-aligned bounding box,与坐标轴平行的矩形盒)。两个盒子 $A$、$B$ 不相交的条件是每条边一次比较。
+
+$$
+A_{x,\min} > B_{x,\max} \;\lor\; B_{x,\min} > A_{x,\max} \;\lor\; A_{y,\min} > B_{y,\max} \;\lor\; B_{y,\min} > A_{y,\max}
+$$
+
+$A_{x,\min}$ 是盒子 $A$ 的 $x$ 最小值。四个条件中只要有一个成立,两个盒子下的所有粒子对一次全部丢弃。这种剪枝就是BVH的全部意义。
+
+自碰撞查询从根节点对 $(0,0)$ 出发。只有重叠的节点对才下降到子节点。两个叶节点相遇时,只在其中的粒子之间测距离。成本由"被判为重叠的节点对数量"决定。
+
+## 树是拓扑,盒子是几何
+
+refit保留树的形状,即哪个粒子属于哪个叶节点。叶节点盒子按当前位置重新计算。父节点盒子取两个子盒子的并集。成本是 $O(N)$,无需排序。
+
+refit不会出错。每个盒子依然包住自己的全部粒子,不会漏掉接触。问题在于分组不再是邻居。起初靠近的4个粒子沿涡散开。于是这个叶节点的盒子大到横跨整个区域。大盒子与很多盒子重叠,每次重叠都多一次检测。
+
+散开得有多快?在泰勒–格林单元的角点 $(0,0)$ 附近,$u \approx \pi x$,$v \approx -\pi y$。经过这里的两个粒子间距按 $e^{\pi t}$ 增长。粒子不会一直待在角点。但分组仍以指数速度被撕裂。
+
+## 为什么盒子面积和能预告成本
+
+估算查询成本的经典方法是SAH(surface area heuristic,表面积启发式)。随机放置的小盒子与节点 $n$ 重叠的概率与该节点面积 $A(n)$ 成正比。因此期望检测次数大致正比于
+
+$$
+C \propto \sum_{n \in \text{tree}} \frac{A(n)}{A(\text{root})}
+$$
+
+$A(\text{root})$ 是根盒子面积。三维时用表面积代替面积。这个式子给出了重建信号:看节点面积和 $\sum A(n)$ 是建树时的几倍。refit过程中面积和也能以 $O(N)$ 直接算出。
+
+## 代码:泰勒–格林单元里的300个粒子,三种策略
+
+在 $(0,1)^2$ 单元中撒300个粒子,半径 $R=0.008$。速度场为 $u=\sin\pi x\cos\pi y$,$v=-\cos\pi x\sin\pi y$。用RK2以 $\Delta t=0.02$ 推进150步($t=3$)。每步执行自碰撞查询并统计包围盒重叠检测次数。三种策略:只refit、每步重建、面积和超过2倍时才重建。
+
+```python
+import math, random
+
+N, R, LEAF = 300, 0.008, 4
+DT, STEPS = 0.02, 150
+
+def tg_velocity(x, y):
+    # 泰勒-格林涡单元 (0,1)^2: 壁面法向速度为 0
+    return (math.sin(math.pi*x)*math.cos(math.pi*y),
+            -math.cos(math.pi*x)*math.sin(math.pi*y))
+
+def advect(P):
+    # RK2 中点法
+    Q = []
+    for x, y in P:
+        u, v = tg_velocity(x, y)
+        u, v = tg_velocity(x + 0.5*DT*u, y + 0.5*DT*v)
+        Q.append((x + DT*u, y + DT*v))
+    return Q
+
+def box_of(P, ids):
+    xs = [P[i][0] for i in ids]; ys = [P[i][1] for i in ids]
+    return [min(xs)-R, min(ys)-R, max(xs)+R, max(ys)+R]
+
+BUILD_WORK = [0]   # 重建成本: 排序处理的元素总数
+
+def build_bvh(P):
+    # 自顶向下: 在最长轴的中位数处切分。节点 = [box, left, right, items]
+    nodes = []
+    def rec(ids):
+        k = len(nodes); nodes.append(None)
+        BUILD_WORK[0] += len(ids)
+        b = box_of(P, ids)
+        if len(ids) <= LEAF:
+            nodes[k] = [b, -1, -1, ids]; return k
+        ax = 0 if b[2]-b[0] >= b[3]-b[1] else 1
+        ids = sorted(ids, key=lambda i: P[i][ax])
+        m = len(ids)//2
+        a = rec(ids[:m]); c = rec(ids[m:])
+        nodes[k] = [b, a, c, None]; return k
+    rec(list(range(len(P))))
+    return nodes
+
+def refit(nodes, P):
+    # 树形不变, 只自下而上重新调整包围盒 (子节点编号 > 父节点)
+    for n in reversed(nodes):
+        if n[3] is not None:
+            n[0] = box_of(P, n[3])
+        else:
+            a, c = nodes[n[1]][0], nodes[n[2]][0]
+            n[0] = [min(a[0], c[0]), min(a[1], c[1]), max(a[2], c[2]), max(a[3], c[3])]
+
+def area_sum(nodes):
+    return sum((b[2]-b[0])*(b[3]-b[1]) for b, *_ in nodes)
+
+def self_query(nodes, P):
+    # 同步下降: 包围盒重叠检测次数与实际接触对数
+    tests = hits = 0
+    stack = [(0, 0)]
+    while stack:
+        i, j = stack.pop()
+        A, B = nodes[i], nodes[j]
+        if i != j:
+            tests += 1
+            a, b = A[0], B[0]
+            if a[0] > b[2] or b[0] > a[2] or a[1] > b[3] or b[1] > a[3]:
+                continue
+        la, lb = A[3] is not None, B[3] is not None
+        if la and lb:
+            for s, u in enumerate(A[3]):
+                for v in (A[3][s+1:] if i == j else B[3]):
+                    dx = P[u][0]-P[v][0]; dy = P[u][1]-P[v][1]
+                    if dx*dx + dy*dy < 4*R*R:
+                        hits += 1
+        elif i == j:
+            stack += [(A[1], A[1]), (A[2], A[2]), (A[1], A[2])]
+        elif la or (not lb and (B[0][2]-B[0][0])*(B[0][3]-B[0][1]) >
+                    (A[0][2]-A[0][0])*(A[0][3]-A[0][1])):
+            stack += [(i, B[1]), (i, B[2])]
+        else:
+            stack += [(A[1], j), (A[2], j)]
+    return tests, hits
+
+random.seed(7)
+P0 = [(0.05 + 0.9*random.random(), 0.05 + 0.9*random.random()) for _ in range(N)]
+
+def run(policy, thresh=2.0):
+    P = P0[:]; BUILD_WORK[0] = 0
+    nodes = build_bvh(P); a0 = area_sum(nodes)
+    total, builds, log = 0, 1, []
+    for s in range(STEPS + 1):
+        if s > 0:
+            P = advect(P)
+            if policy == "rebuild":
+                nodes = build_bvh(P); builds += 1
+            else:
+                refit(nodes, P)
+                if policy == "adaptive" and area_sum(nodes) > thresh*a0:
+                    nodes = build_bvh(P); a0 = area_sum(nodes); builds += 1
+        t, h = self_query(nodes, P)
+        total += t
+        if s % 25 == 0:
+            log.append((s*DT, t, h, area_sum(nodes)/a0))
+    return total, builds, log, BUILD_WORK[0]
+
+print(f"N={N}, brute-force pairs per step = {N*(N-1)//2}")
+res = {pol: run(pol) for pol in ["refit", "rebuild", "adaptive"]}
+print(" t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio")
+for a, b in zip(res["refit"][2], res["rebuild"][2]):
+    print(f"{a[0]:3.1f}  {a[1]:11d}  {b[1]:13d}  {a[1]/b[1]:5.2f}  {a[2]:10d}/{b[2]:<10d}  {a[3]:9.2f}")
+print("policy     total_tests  builds  build_work  tests+build")
+for pol in res:
+    t, b, _, w = res[pol]
+    print(f"{pol:9s}  {t:11d}  {b:6d}  {w:10d}  {t+w:11d}")
+```
+
+```text
+N=300, brute-force pairs per step = 44850
+ t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio
+0.0          459            459   1.00          35/35               1.00
+0.5          625            483   1.29          39/39               1.36
+1.0         1015            557   1.82          35/35               1.70
+1.5         1407            471   2.99          31/31               2.29
+2.0         2315            495   4.68          33/33               3.12
+2.5         2653            491   5.40          32/32               4.08
+3.0         3515            551   6.38          29/29               4.94
+policy     total_tests  builds  build_work  tests+build
+refit           249731       1        2320       252051
+rebuild          79017     151      350320       429337
+adaptive        121039       3        6960       127999
+```
+
+在浏览器里直接运行上面的代码。
+
+<BvhRebuildPolicyRace />
+
+默认参数下,$t=3$ 时refit/rebuild之比略高于6。随机数生成器不同,小数位与输出块略有出入。改变粒子数 $N$ 或叶节点大小,观察三种策略的"tests+build"排名如何变化。把重建阈值降到1.1倍,adaptive会向rebuild靠拢。
+
+## 读输出:6.38倍、151次与3次
+
+第一,每一行中refit与重建的接触数都相同(35/35、29/29)。refit是精确的,差别只在速度。
+
+第二,refit的检测次数从459涨到3,515。重建则在459到557之间徘徊。$t=3$ 时为6.38倍。同一时刻的面积比是4.94。检测次数与面积和同步上升,正如SAH公式所说。
+
+第三,每步重建的检测总数最少(79,017)。代价是建树151次,排序处理了350,320个元素。adaptive只建了3次:检测121,039加建树6,960,合计127,999,是只refit(252,051)的一半。
+
+需要注意,建树工作量与盒子检测不是同一单位。排序一个元素与检测一个盒子的成本比取决于实现。但结论不会有大的动摇:只要重建成本相当于几步查询,少建就会赢。
+
+## 这个玩具省略了什么
+
+与实际代码有三点不同。第一,这是二维且粒子大小全部相同。大小不一时,大粒子的盒子从一开始就很宽。第二,只用了中位数划分。用SAH选择划分面能得到更好的初始树,但refit的退化照样发生。第三,重建是整棵树进行的。实际中常只重建膨胀最严重的子树,或用树旋转(tree rotation)修补。
+
+FSI的情况略有不同。结构表面的三角形彼此相连,不会像涡中粒子那样被撕开,所以refit能撑很久。相反,液滴、颗粒这类互不相连的物体退化很快。同样是BVH,refit的寿命由对象的拓扑决定。高速物体穿过盒子的问题另见[连续碰撞检测一文](/zh/posts/2026-06-08-continuous-collision-detection-inclusion-bisection/)。
+
+## 下一个粒子代码中重建树的信号
+
+在refit循环里加一行面积和。记住建树时的值,每步输出比值。比值超过2左右就重建。2这个阈值来自本实验。重建昂贵的代码就调高,便宜就调低。无论如何,"每一步"和"只建一次"都不是正确答案。
