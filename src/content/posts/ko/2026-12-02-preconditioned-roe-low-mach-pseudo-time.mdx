@@ -1,0 +1,202 @@
+---
+title: "마하 0.003에서 반복이 93배 늘었다 — 전처리 Roe 기법과 의사시간 고유값 맞추기"
+date: 2026-12-02
+description: "저마하에서 음파와 유속의 속도 차가 의사시간 수렴을 1/M로 늦추는 이유와, 압력식에 β²를 곱하는 전처리 Roe 기법을 1D 코드로 확인한다."
+tags: ["Preconditioning", "Roe-Scheme", "Low-Mach", "Riemann-Solver", "Compressible"]
+locale: ko
+slug: 2026-12-02-preconditioned-roe-low-mach-pseudo-time
+takeaway: "압력 방정식에 β² = M²를 곱하면 의사시간 고유값 비가 1+1/M에서 2.62로 고정되고, 반복수가 마하수와 무관해진다."
+draft: false
+---
+import { PreconditionedWaveSpeedLab } from '@/components/post-viz/2026-12-02-preconditioned-roe-low-mach-pseudo-time/PreconditionedWaveSpeedLab'
+import { RoePreconditionRace } from '@/components/post-viz/2026-12-02-preconditioned-roe-low-mach-pseudo-time/RoePreconditionRace'
+
+## 1967년, 압축성을 일부러 집어넣은 사람
+
+1967년 Chorin은 비압축성 방정식에 가짜 압축성을 넣었다. 연속 방정식에 $\partial p/\partial \tau$ 항을 붙인 것이다. 압력이 파동처럼 퍼지게 만들어 정상해를 시간 전진으로 찾기 위해서였다. 이른바 인공 압축성(artificial compressibility)이다.
+
+20년 뒤 반대 방향의 문제가 생겼다. 압축성 코드로 느린 유동을 풀면 수렴이 끝없이 늘어졌다. Turkel(1987)과 Weiss–Smith(1995)는 Chorin의 발상을 거꾸로 썼다. 너무 빠른 음파를 의사시간(pseudo-time, 정상해를 찾으려고 도입한 가짜 시간) 안에서만 느리게 만든다. 이것이 저마하 전처리(low-Mach preconditioning)다.
+
+이 글은 1D 덕트 하나로 그 효과를 숫자로 잰다. 마하 0.003에서 일반 Roe 기법은 26,666번 반복한다. 전처리를 넣으면 287번이다. 왜 그런지, 행렬의 어느 칸이 바뀌는지, Roe 소산 행렬이 어떻게 따라 바뀌는지를 차례로 본다.
+
+## 반복수가 1/M로 늘어나는 이유
+
+1D 오일러 방정식에는 파동이 세 개 있다. 속도는 $u+c$, $u-c$, $u$다. 앞의 둘은 음파, 마지막은 엔트로피파(entropy wave, 밀도·온도 변화가 유속을 타고 흐르는 것)다.
+
+양해법(explicit method) 의사시간 간격은 가장 빠른 파동이 정한다. $\Delta\tau = \mathrm{CFL}\,\Delta x/(|u|+c)$다. 그런데 정상해에 도달하려면 가장 느린 파동도 영역을 빠져나가야 한다. 엔트로피파는 한 반복에 $\mathrm{CFL}\cdot u/(u+c)$ 셀만 움직인다.
+
+$$
+\kappa = \frac{|u|+c}{|u|} = 1 + \frac{1}{M}
+$$
+
+$\kappa$는 고유값 조건수(가장 빠른 파동 속도 / 가장 느린 파동 속도)다. $M=0.01$이면 101이다. 반복수는 $\kappa$에 비례해 늘어난다.
+
+아래 시뮬레이션에서 직접 조작해보자. 한 프레임이 양해 반복 한 번이다.
+
+<PreconditionedWaveSpeedLab />
+
+마하 슬라이더를 0.001 쪽으로 내리면 초록 엔트로피파가 거의 멈춘다. 전처리를 켜면 세 막대 길이가 비슷해지고, 마하를 바꿔도 $\kappa$가 2.62 근처에 머문다.
+
+## 유도: 압력 방정식에만 β²를 곱한다
+
+원시 변수 $W=(p,u,\rho)$로 쓰면 1D 오일러 방정식은 이렇다.
+
+$$
+\frac{\partial W}{\partial \tau} + A\frac{\partial W}{\partial x} = 0,\qquad
+A = \begin{pmatrix} u & \rho c^2 & 0 \\ 1/\rho & u & 0 \\ 0 & \rho & u \end{pmatrix}
+$$
+
+첫 행이 압력, 둘째가 운동량, 셋째가 연속 방정식이다. 전처리는 시간 미분 앞에 $P^{-1}$를 둔다.
+
+$$
+P^{-1}\frac{\partial W}{\partial \tau} + A\frac{\partial W}{\partial x} = 0,\qquad P=\mathrm{diag}(\beta^2,1,1)
+$$
+
+정상 상태에서는 $\partial W/\partial\tau=0$이다. 그래서 $P$를 무엇으로 고르든 정상해는 바뀌지 않는다. 바뀌는 것은 수렴 경로뿐이다.
+
+$PA$의 고유값을 구하면 엔트로피파 $u$는 그대로다. 음파 둘은 이렇게 바뀐다.
+
+$$
+\lambda_\pm = V_d \pm D,\qquad V_d=\frac{1+\beta^2}{2}u,\qquad D=\sqrt{V_d^2+\beta^2(c^2-u^2)}
+$$
+
+$V_d$는 의사 음파의 평균 이동 속도, $D$는 그 반폭이다. $\beta^2=1$이면 $u\pm c$로 돌아간다. $\beta^2=M^2$이면 $D\approx\sqrt{u^2/4+u^2}$이 된다. 결국 $\lambda_\pm\approx u(1\pm\sqrt5)/2$다. 모든 고유값이 $u$ 크기로 맞춰지고 조건수는 $(1+\sqrt5)/(\sqrt5-1)\approx 2.62$로 고정된다.
+
+실제 코드는 $\beta^2=\min(1,\max(M_{\text{loc}}^2, M_{\text{ref}}^2))$를 쓴다. 국소 유속이 0에 가까운 정체점에서 $\beta^2$가 0으로 가면 안 되기 때문이다. 이 하한을 빼먹으면 아래 코드도 마하 0.03에서 발산한다. 처음 짠 버전이 실제로 그랬다.
+
+## Roe 소산 행렬도 함께 바뀐다
+
+Roe 기법은 면 플럭스 차이를 파동별로 나눈다. 전처리 Roe 기법에서는 소산이 $|A|$ 대신 $P^{-1}|PA|$가 된다.
+
+$$
+A^\pm = \tfrac12\left(A \pm P^{-1}|PA|\right),\qquad |PA| = \sum_k |\lambda_k|\,\Pi_k
+$$
+
+$\Pi_k$는 $k$번째 고유공간으로의 투영행렬이다. 원 노트의 `RAR(1,1)` 같은 항에 $|D+V_d|$와 $|D-V_d|$가 반복해서 나오는 이유가 이것이다. 3D 행렬을 전개하면 모든 성분이 $|V_d\pm D|$와 $|u|$의 조합으로 정리된다.
+
+전처리가 수렴만 고치는 것은 아니다. $P^{-1}|PA|$는 소산 각 항의 크기를 음속이 아니라 유속 기준으로 다시 맞춘다. 그래서 저마하에서 압력 요동이 $O(M)$으로 커지는 정확도 문제(Guillard–Viozat, 1999)도 같이 줄어든다. 이 정확도 쪽 이야기는 [HLLC 저마하 속도 재구성 리뷰](/ko/posts/2026-11-29-hllc-low-mach-velocity-reconstruction/)에서 다뤘다. Roe 기법의 기본 구조는 [Roe 근사 리만 솔버와 엔트로피 픽스](/ko/posts/2026-07-13-roe-approximate-riemann-solver-entropy-fix/) 글에 있다.
+
+## 코드: 밀도 혹을 덕트 밖으로 밀어내기
+
+길이 1인 덕트를 50셀로 나눈다. 음속은 1이다. 가운데에 20% 밀도 혹과 $M^2$ 크기의 압력 혹을 둔다. 정상해는 균일 자유류다. 혹이 왼쪽 유입·오른쪽 유출 경계를 통해 빠져나가야 수렴한다.
+
+경계는 특성 경계다. 들어오는 파동 성분만 자유류 값으로 바꾼다. 전처리를 켜면 투영행렬도 $PA$ 기준으로 바뀐다. 잔차가 초기값의 $10^{-6}$ 아래로 떨어질 때까지 반복수를 센다.
+
+```python
+import numpy as np
+
+G = 1.4  # 비열비
+
+def wave_split(p, u, rho, b2):
+    """P*A 의 고유값 3개와 고유공간 투영행렬 (W = p, u, rho)."""
+    c2 = G * p / rho
+    n, z = len(p), np.zeros(len(p))
+    A = np.array([[u, rho * c2, z],
+                  [1 / rho, u, z],
+                  [z, rho, u]]).transpose(2, 0, 1)
+    PA = A.copy()
+    PA[:, 0, :] *= b2[:, None]                     # P = diag(beta^2, 1, 1)
+    Vd = 0.5 * (1 + b2) * u
+    D = np.sqrt(Vd**2 + b2 * (c2 - u**2))
+    lam = np.stack([Vd + D, Vd - D, u], axis=1)
+    I = np.eye(3)[None]
+    proj = []
+    for k in range(3):                             # 실베스터 공식
+        T = np.repeat(I, n, axis=0)
+        for j in range(3):
+            if j != k:
+                T = T @ ((PA - lam[:, j, None, None] * I)
+                         / (lam[:, k] - lam[:, j])[:, None, None])
+        proj.append(T)
+    return A, lam, np.stack(proj, axis=1)
+
+def beta2_of(p, u, rho, on, Mref):
+    # Weiss-Smith 형: beta^2 = min(1, max(M_local^2, Mref^2))
+    return np.clip(u**2 * rho / (G * p), Mref**2, 1.0) if on else np.ones_like(p)
+
+def march_pseudo_time(M, precond, N=50, cfl=0.8, tol=1e-6, itmax=40000):
+    dx = 1.0 / N
+    x = (np.arange(N) + 0.5) * dx
+    Winf = np.array([1.0 / G, M, 1.0])            # p, u, rho  (c = 1)
+    bump = np.exp(-((x - 0.5) / 0.08)**2)
+    W = np.stack([Winf[0] * (1 + 0.5 * M**2 * bump), np.full(N, M), 1 + 0.2 * bump], axis=1)
+    r0 = None
+    for it in range(1, itmax + 1):
+        # 특성 경계: 들어오는 파는 자유류, 나가는 파는 내부값
+        Wb = W[[0, -1]]
+        _, lb, Pb = wave_split(*Wb.T, beta2_of(*Wb.T, precond, M))
+        gL, gR = Wb[0].copy(), Wb[1].copy()
+        for k in range(3):
+            if lb[0, k] > 0: gL += Pb[0, k] @ (Winf - Wb[0])
+            if lb[1, k] < 0: gR += Pb[1, k] @ (Winf - Wb[1])
+        Wg = np.vstack([gL, W, gR])
+        Wf = 0.5 * (Wg[:-1] + Wg[1:])
+        b2f = beta2_of(*Wf.T, precond, M)
+        A, lam, Pk = wave_split(*Wf.T, b2f)
+        # 로 플럭스 차분 분할: A± = (A ± P^{-1}|PA|)/2
+        absPA = np.einsum('nk,nkij->nij', np.abs(lam), Pk)
+        absPA[:, 0, :] /= b2f[:, None]
+        dW = np.diff(Wg, axis=0)
+        Ap = np.einsum('nij,nj->ni', 0.5 * (A + absPA), dW)
+        Am = np.einsum('nij,nj->ni', 0.5 * (A - absPA), dW)
+        R = (Ap[:-1] + Am[1:]) / dx                # 셀로 들어오는 파동 증분
+        res = np.sqrt(np.mean(R**2))
+        r0 = r0 or res
+        if res / r0 < tol:
+            break
+        lmax = np.abs(lam).max(axis=1)
+        dtau = cfl * dx / np.maximum(lmax[:-1], lmax[1:])
+        R[:, 0] *= beta2_of(*W.T, precond, M)          # 의사시간 전진: dW/dtau = -P R
+        W -= dtau[:, None] * R
+    l = np.abs(lam[N // 2])
+    return it, l.max() / l.min()
+
+print("    M    plain_it  precond_it  speedup  plain_cond  precond_cond")
+for M in [0.3, 0.1, 0.03, 0.01, 0.003]:
+    i0, k0 = march_pseudo_time(M, False)
+    i1, k1 = march_pseudo_time(M, True)
+    print(f"{M:6.3f}  {i0:9d}  {i1:10d}  {i0/i1:6.1f}x  {k0:9.1f}  {k1:11.2f}")
+```
+
+```text
+    M    plain_it  precond_it  speedup  plain_cond  precond_cond
+ 0.300        414         321     1.3x        4.3         2.97
+ 0.100        862         291     3.0x       11.0         2.65
+ 0.030       2725         288     9.5x       34.3         2.62
+ 0.010       8045         287    28.0x      101.0         2.62
+ 0.003      26666         287    92.9x      334.3         2.62
+```
+
+위 코드를 브라우저에서 직접 돌려보자. 빨강이 일반 Roe, 파랑이 전처리 Roe다.
+
+<RoePreconditionRace />
+
+기본값 M = 0.01에서 8045 대 287이 나온다. 마하를 0.003으로 내리면 빨간 잔차 곡선만 오른쪽으로 길게 늘어난다. CFL이나 셀 수를 바꾸면 두 반복수가 함께 움직이지만 그 비율은 마하가 정한다.
+
+## 표 읽기: 26666, 287, 그리고 2.62
+
+일반 Roe의 반복수는 마하가 약 3분의 1로 줄 때마다 2~3배씩 늘었다. 0.3에서 0.03으로 가면 6.6배, 0.03에서 0.003으로 가면 9.8배다. 저마하로 갈수록 $1+1/M$ 비례에 가까워진다. `plain_cond` 열이 바로 그 $1+1/M$이다.
+
+전처리 Roe는 0.1 아래에서 287~291로 거의 상수다. `precond_cond` 열이 2.62에 붙어 있기 때문이다. M = 0.3에서는 $\beta^2$가 $M^2=0.09$라 아직 이득이 작다. 그래서 1.3배에 그친다.
+
+가속비 92.9배는 거의 조건수 비 $334.3/2.62\approx128$을 따라간다. 완전히 같지 않은 이유는 음파가 경계에서 일부 반사되고, 1차 풍상 소산이 잔차를 별도로 깎기 때문이다.
+
+## 정상 전처리와 비정상 전처리
+
+위 실험은 정상해만 찾았다. 물리 시간이 있는 비정상 문제에서는 이중 시간 전진(dual time stepping)을 쓴다. 바깥 루프는 물리 시간, 안쪽 루프는 의사시간이다. 전처리는 안쪽에만 넣는다.
+
+이때 $\beta^2$를 $M^2$까지 내리면 곤란하다. 물리 시간 간격 $\Delta t$가 작으면 음파를 실제로 해상해야 하는 경우가 생긴다. 그래서 비정상 전처리는 $\Delta x/(c\,\Delta t)$ 같은 비정상 마하수로 $\beta^2$에 하한을 둔다. 원 노트의 "steady or unsteady preconditioning"이 이 구분이다.
+
+다상 유동이나 상태방정식이 복잡하면 $c$ 자체가 셀마다 크게 다르다. 이때 $\beta^2$는 국소 음속으로 정규화해야 한다. 오일러 고유구조 일반형은 [임의 방향 오일러 고유구조](/ko/posts/2026-06-03-euler-eigensystem-general-normal/)에 정리했다.
+
+## 이 장난감이 빼먹은 것
+
+코드는 보존형이 아니라 원시 변수 준선형형이다. 플럭스 차이 대신 $A^\pm\Delta W$ 파동 증분을 더한다. 매끄러운 아음속 정상해에서는 같은 답을 주지만 충격파가 있으면 쓰면 안 된다.
+
+1D라서 저마하 정확도 문제는 보이지 않는다. 그 문제는 다차원 와류에서 나타난다. 또 실제 코드는 음해 의사시간과 다중격자를 쓴다. 그래도 조건수가 반복수를 정한다는 구조는 같다. 음해법의 행렬 조건수도 같은 $\kappa$에 묶여 있다.
+
+## 저마하 압축성 솔버를 처음 돌릴 때 확인할 숫자
+
+먼저 유입 마하수로 $1+1/M$을 계산한다. 그 숫자가 50을 넘으면 전처리 없이는 반복수가 그만큼 늘어난다고 보면 된다.
+
+전처리를 켰다면 $\beta^2$ 하한을 확인한다. 정체점이나 벽 근처에서 $\beta^2$가 0으로 가면 이 글의 첫 버전처럼 발산한다. 마지막으로 소산 행렬에도 $P^{-1}$가 들어갔는지 본다. 시간 항에만 $P$를 넣고 소산을 $|A|$로 두면 수렴은 빨라져도 저마하 정확도는 그대로 남는다.

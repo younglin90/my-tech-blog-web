@@ -338,6 +338,7 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "RiemannSolverPositivityMap": lazyViz(() => import("@/components/post-viz/2026-05-30-peluchon-acoustic-transport-imex/RiemannSolverPositivityMap").then((m) => ({ default: m.RiemannSolverPositivityMap }))),
   "RipplePacketCanvas": lazyViz(() => import("@/components/post-viz/2026-07-21-water-wave-dispersion-phase-group-velocity/RipplePacketCanvas").then((m) => ({ default: m.RipplePacketCanvas }))),
   "RodriguesOrderDriftTracer": lazyViz(() => import("@/components/post-viz/2026-08-31-large-strain-shell-conjugate-pairs/RodriguesOrderDriftTracer").then((m) => ({ default: m.RodriguesOrderDriftTracer }))),
+  "RoePreconditionRace": lazyViz(() => import("@/components/post-viz/2026-12-02-preconditioned-roe-low-mach-pseudo-time/RoePreconditionRace").then((m) => ({ default: m.RoePreconditionRace }))),
   "RoeWaveFanExplorer": lazyViz(() => import("@/components/post-viz/2026-07-13-roe-approximate-riemann-solver-entropy-fix/RoeWaveFanExplorer").then((m) => ({ default: m.RoeWaveFanExplorer }))),
   "RoeWaveStrengthBars": lazyViz(() => import("@/components/post-viz/2026-06-03-euler-eigensystem-general-normal/RoeWaveStrengthBars").then((m) => ({ default: m.RoeWaveStrengthBars }))),
   "RooflineBandwidthPipeLab": lazyViz(() => import("@/components/post-viz/2026-11-13-roofline-jacobi-gpu-bandwidth-bound/RooflineBandwidthPipeLab").then((m) => ({ default: m.RooflineBandwidthPipeLab }))),
