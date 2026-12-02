@@ -17,53 +17,62 @@ export const LOCALE_BADGE: Record<string, { label: string; color: string }> = {
   es: { label: 'ES · Español', color: '#22d3ee' },
 }
 
-// CJK 폰트는 저장소에 둔다(assets/og-fonts, @fontsource 5.3.1에서 복사, SIL OFL).
-// 빌드 중 CDN에서 받으면, 네트워크가 막힌 환경에서는 satori가 동적 폰트 로딩에 실패해 빌드 전체가 멈춘다.
+// OG 폰트는 전부 저장소에 둔다(assets/og-fonts). 빌드 중 네트워크로 받으면 Cloudflare 빌드가
+// 멈춰 시간 제한으로 죽는다(2026-12-01). satori는 fonts 목록 안에서 글리프가 없으면 다음 폰트로 넘어가고,
+// 목록 전체에 없을 때만 fonts.googleapis.com에서 받으려 한다.
+// - CJK: @fontsource 5.3.1 Noto Sans KR/JP/SC 700 (SIL OFL)
+// - Latin(en/es): @fontsource 5.3.0 Noto Sans latin 400 (SIL OFL) — @vercel/og 기본 폰트와 같은 서체
+// - 기호: DejaVu Sans Bold 2.37를 Latin-1·그리스·구두점·첨자·단위·화살표·수학 블록만 남겨 subset
+//   (DEJAVU-LICENSE.txt). ∇ ≈ ≥ ∞ √ ∂ ⁺ ⁻ ℃ 같은 기호를 그대로 그린다.
 const FONT_FILES: Record<string, string> = {
   ko: 'noto-sans-kr-korean-700-normal.woff',
   ja: 'noto-sans-jp-japanese-700-normal.woff',
   zh: 'noto-sans-sc-chinese-simplified-700-normal.woff',
 }
-const FONT_CACHE: Record<string, Promise<ArrayBuffer | null>> = {}
+const LATIN_FONT = 'noto-sans-latin-400-normal.woff'
+const SYMBOL_FONT = 'dejavu-sans-bold-symbols.woff'
+const FILE_CACHE: Record<string, Promise<ArrayBuffer>> = {}
+
+function readFont(file: string): Promise<ArrayBuffer> {
+  if (!FILE_CACHE[file]) {
+    FILE_CACHE[file] = readFile(join(process.cwd(), 'assets', 'og-fonts', file)).then(
+      (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+    )
+  }
+  return FILE_CACHE[file]
+}
 
 /** locale별 CJK 폰트 바이너리를 한 번만 읽어 캐시한다. CJK가 아닌 locale은 null. */
 export function loadOgFont(locale: string): Promise<ArrayBuffer | null> {
   const file = FONT_FILES[locale]
-  if (!file) return Promise.resolve(null)
-  if (!FONT_CACHE[locale]) {
-    FONT_CACHE[locale] = readFile(join(process.cwd(), 'assets', 'og-fonts', file)).then(
-      (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
-    )
-  }
-  return FONT_CACHE[locale]
+  return file ? readFont(file) : Promise.resolve(null)
 }
 
-/** CJK 글리프가 tofu로 깨지지 않도록 satori `fonts` 옵션을 만든다. */
+/**
+ * satori `fonts` 옵션. 본문 서체(CJK 또는 Latin) 뒤에 기호 폰트를 붙인다.
+ * 기본 폰트를 대체하므로 en/es에도 Latin 폰트를 명시한다.
+ */
 export async function ogFonts(locale: string) {
-  const data = await loadOgFont(locale)
-  if (!data) return undefined
-  return [{ name: 'Noto Sans CJK', data, style: 'normal' as const, weight: 700 as const }]
+  const cjk = await loadOgFont(locale)
+  const main = cjk
+    ? { name: 'Noto Sans CJK', data: cjk, style: 'normal' as const, weight: 700 as const }
+    : { name: 'Noto Sans', data: await readFont(LATIN_FONT), style: 'normal' as const, weight: 400 as const }
+  return [main, { name: 'OG Symbols', data: await readFont(SYMBOL_FONT), style: 'normal' as const, weight: 700 as const }]
 }
 
 // satori는 폰트에 없는 이모지 문자를 jsdelivr의 twemoji로 받아오며, 그 fetch 실패는 잡지 않는다.
 // 네트워크가 막힌 빌드에서도 멈추지 않도록 OG 텍스트의 이모지 분류 문자를 일반 기호로 바꾸거나 지운다.
 const EMOJI_TEXT_MAP: Record<string, string> = { '↔': '–', '↕': '|', '©': '(c)', '®': '(R)', '™': 'TM' }
-// 수학 기호(∇ ≈ ≥ ∞ √ ∂ ⁺ ℃ …)도 번들 폰트에 없어서 satori가 fonts.googleapis.com에서 받으려 한다.
-// 그 fetch에는 타임아웃이 없어, 네트워크가 느린 Cloudflare 빌드에서는 페이지 생성이 멈추고
-// 빌드 전체가 시간 제한으로 종료됐다(2026-12-01 배포 실패). ASCII로 바꾸고 나머지 기호 블록은 지운다.
-const MATH_TEXT_MAP: Record<string, string> = {
-  '∇': 'nabla ', '∂': 'd', '√': 'sqrt', '∞': 'inf', '≈': '~', '≃': '~', '∼': '~', '≅': '~',
-  '≥': '>=', '≤': '<=', '≠': '!=', '≡': '==', '≪': '<<', '≫': '>>', '∝': '~', '∈': ' in ',
-  '→': '->', '←': '<-', '⇒': '=>', '⟶': '->', '℃': '°C', '∑': 'sum', '∫': 'int', '−': '-', '∙': '·',
-  '⁺': '+', '⁻': '-', '⁰': '0', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
-  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
-}
+// 기호 폰트(DejaVu subset)에도 없는 수학·기술 기호 블록의 코드포인트. 이것까지 그리려 하면 satori가
+// 외부 fetch를 시도하므로 지운다. 폰트를 다시 subset하면 이 목록도 다시 뽑을 것.
+const UNCOVERED_SYMBOLS =
+  /[\u2072-\u2073\u208F\u209D-\u209F\u210A\u214A\u214C-\u214D\u214F\u2312-\u2317\u231A-\u231B\u2322-\u2323\u2329-\u232A\u232D-\u2372\u2376-\u2379\u237B-\u237C\u237E-\u2386\u2388-\u2393\u2395-\u239A\u23AF-\u23CD\u23D0-\u23E2\u23E4\u23E6-\u23E7\u23E9-\u23FF\u2A03-\u2A0B\u2A1D-\u2A2E\u2A30-\u2A69\u2A6C-\u2A7C\u2AA1-\u2AAD\u2ABB-\u2AF8\u2AFB-\u2AFF\u0378-\u0379\u0380-\u0383\u038B\u038D\u03A2]/g
 
 export function ogSafeText(text: string): string {
   return text
     .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}]/gu, (c) => EMOJI_TEXT_MAP[c] ?? '')
     .replace(/[\uFE0F\u200D]/g, '')
-    .replace(/[\u2070-\u209F\u2100-\u214F\u2190-\u21FF\u2200-\u23FF\u27F0-\u27FF\u2A00-\u2AFF]/g, (c) => MATH_TEXT_MAP[c] ?? '')
+    .replace(UNCOVERED_SYMBOLS, '')
 }
 
 interface FrameProps {

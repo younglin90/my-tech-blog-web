@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og'
 import { LOCALES } from '@/lib/i18n'
-import { loadOgFont as loadFont } from '@/lib/og'
+import { ogFonts } from '@/lib/og'
 import { allPosts } from 'contentlayer/generated'
 
 export const dynamic = 'force-static'
@@ -68,11 +68,7 @@ export default async function Image({ params }: { params: Promise<{ locale: stri
     ),
     {
       ...size,
-      fonts: await (async () => {
-        const data = await loadFont(locale)
-        if (!data) return undefined
-        return [{ name: 'Noto Sans CJK', data, style: 'normal' as const, weight: 700 as const }]
-      })(),
+      fonts: await ogFonts(locale),
     }
   )
 }
