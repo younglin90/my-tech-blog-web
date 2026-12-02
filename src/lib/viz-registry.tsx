@@ -289,6 +289,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "ParasiticCurrentField": lazyViz(() => import("@/components/post-viz/2026-07-19-parasitic-currents-surface-tension/ParasiticCurrentField").then((m) => ({ default: m.ParasiticCurrentField }))),
   "ParticlePairingTensionLab": lazyViz(() => import("@/components/post-viz/2026-09-26-sph-tensile-instability-fixed-kernel/ParticlePairingTensionLab").then((m) => ({ default: m.ParticlePairingTensionLab }))),
   "PathGapLoopIntegrator": lazyViz(() => import("@/components/post-viz/2026-09-20-curl-involution-staggered-twophase/PathGapLoopIntegrator").then((m) => ({ default: m.PathGapLoopIntegrator }))),
+  "PhononBoundaryScatterLab": lazyViz(() => import("@/components/post-viz/2026-12-03-thin-film-phonon-boundary-scattering/PhononBoundaryScatterLab").then((m) => ({ default: m.PhononBoundaryScatterLab }))),
+  "PhononSlabMonteCarloRace": lazyViz(() => import("@/components/post-viz/2026-12-03-thin-film-phonon-boundary-scattering/PhononSlabMonteCarloRace").then((m) => ({ default: m.PhononSlabMonteCarloRace }))),
   "PINNLossLandscape": lazyViz(() => import("@/components/post-viz/2026-03-24-paper-review-pinn-turbulence-modeling/PINNLossLandscape").then((m) => ({ default: m.PINNLossLandscape }))),
   "PipeDevelopingFlow": lazyViz(() => import("@/components/post-viz/2026-07-23-pipe-entrance-hagen-poiseuille/PipeDevelopingFlow").then((m) => ({ default: m.PipeDevelopingFlow }))),
   "PipeProfileEnergyLedger": lazyViz(() => import("@/components/post-viz/2026-09-17-kinetic-energy-coefficient-pipe-profile/PipeProfileEnergyLedger").then((m) => ({ default: m.PipeProfileEnergyLedger }))),
