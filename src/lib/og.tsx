@@ -48,10 +48,22 @@ export async function ogFonts(locale: string) {
 // satori는 폰트에 없는 이모지 문자를 jsdelivr의 twemoji로 받아오며, 그 fetch 실패는 잡지 않는다.
 // 네트워크가 막힌 빌드에서도 멈추지 않도록 OG 텍스트의 이모지 분류 문자를 일반 기호로 바꾸거나 지운다.
 const EMOJI_TEXT_MAP: Record<string, string> = { '↔': '–', '↕': '|', '©': '(c)', '®': '(R)', '™': 'TM' }
+// 수학 기호(∇ ≈ ≥ ∞ √ ∂ ⁺ ℃ …)도 번들 폰트에 없어서 satori가 fonts.googleapis.com에서 받으려 한다.
+// 그 fetch에는 타임아웃이 없어, 네트워크가 느린 Cloudflare 빌드에서는 페이지 생성이 멈추고
+// 빌드 전체가 시간 제한으로 종료됐다(2026-12-01 배포 실패). ASCII로 바꾸고 나머지 기호 블록은 지운다.
+const MATH_TEXT_MAP: Record<string, string> = {
+  '∇': 'nabla ', '∂': 'd', '√': 'sqrt', '∞': 'inf', '≈': '~', '≃': '~', '∼': '~', '≅': '~',
+  '≥': '>=', '≤': '<=', '≠': '!=', '≡': '==', '≪': '<<', '≫': '>>', '∝': '~', '∈': ' in ',
+  '→': '->', '←': '<-', '⇒': '=>', '⟶': '->', '℃': '°C', '∑': 'sum', '∫': 'int', '−': '-', '∙': '·',
+  '⁺': '+', '⁻': '-', '⁰': '0', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+}
+
 export function ogSafeText(text: string): string {
   return text
     .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}]/gu, (c) => EMOJI_TEXT_MAP[c] ?? '')
     .replace(/[\uFE0F\u200D]/g, '')
+    .replace(/[\u2070-\u209F\u2100-\u214F\u2190-\u21FF\u2200-\u23FF\u27F0-\u27FF\u2A00-\u2AFF]/g, (c) => MATH_TEXT_MAP[c] ?? '')
 }
 
 interface FrameProps {
@@ -104,7 +116,7 @@ export function OgFrame({ locale, command, title: rawTitle, subtitle: rawSubtitl
       </div>
 
       <div style={{ display: 'flex', marginBottom: '18px' }}>
-        <span style={{ fontSize: '30px', color: badge.color, fontFamily: 'monospace' }}>{command}</span>
+        <span style={{ fontSize: '30px', color: badge.color, fontFamily: 'monospace' }}>{ogSafeText(command)}</span>
       </div>
 
       <div
@@ -154,7 +166,7 @@ export function OgFrame({ locale, command, title: rawTitle, subtitle: rawSubtitl
                 border: `1px solid ${badge.color}40`,
               }}
             >
-              {c}
+              {ogSafeText(c)}
             </span>
           ))}
         </div>
@@ -162,7 +174,7 @@ export function OgFrame({ locale, command, title: rawTitle, subtitle: rawSubtitl
 
       {stat && (
         <div style={{ display: 'flex', position: 'absolute', bottom: '44px', right: '60px' }}>
-          <span style={{ fontSize: '20px', fontFamily: 'monospace', color: '#475569' }}>{stat}</span>
+          <span style={{ fontSize: '20px', fontFamily: 'monospace', color: '#475569' }}>{ogSafeText(stat)}</span>
         </div>
       )}
     </div>
