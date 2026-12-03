@@ -1,0 +1,210 @@
+---
+title: "ゼロ除算よけのεが3次精度スキームを2次に落とした — 非構造格子のCWENOZ再構成"
+date: 2026-12-04
+description: "揺らした格子上のCWENOZで、ε=1e-12は正弦波の精度次数を2.26に落とし、ε=h²は3次を保つ代わりに矩形波で2%のオーバーシュートを許します。1Dで再現しました。"
+tags: ["CWENO", "WENO", "Unstructured-Grid", "Shock-Capturing", "High-Order"]
+locale: ja
+slug: 2026-12-04-cweno-unstructured-epsilon-order
+takeaway: "CWENOZのεは安全装置ではなく「滑らかさの下限値」です。1e-12なら滑らかな解で2次に落ち、h²なら3次を保つ代わりに不連続の隣で2%はみ出します。"
+draft: false
+---
+import { CwenoStencilWeightsLab } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoStencilWeightsLab'
+import { CwenoSquareWaveRace } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoSquareWaveRace'
+
+## ゼロ除算よけの数が精度次数を決める
+
+WENOの重み式の分母には小さな数 $\varepsilon$ が付いています。多くのコードは `1e-12` や `1e-6` と書いて終わりです。ゼロ除算を防ぐ仕掛けに見えます。ところが、この数ひとつで精度次数が変わります。揺らした格子で正弦波を1周移流させると、$\varepsilon=10^{-12}$ は2.26次、$\varepsilon=h^2$ は2.99次でした。ところが矩形波では順位が逆転します。本記事では非構造格子向けのCWENOZ(central WENO-Z)再構成をゼロから組み立て、その上で $\varepsilon$ が何を得て何を失うのかを数字で示します。
+
+CWENO(central WENO)は候補多項式を混ぜます。近傍5セルに合わせた大きな2次式がひとつ。左右の隣接セル1つずつに合わせた直線が2本です。滑らかな領域では大きな2次式を使います。ジャンプがあると、それを避けた直線の側へ重みが移ります。セル幅はすべて異なります。そのため係数の公式はありません。セルごとに小さな最小二乗問題を解きます。
+
+下のシミュレーションで実際に操作してみましょう。セル幅が揺らいだ5セルのステンシル上をジャンプが通過します。
+
+<CwenoStencilWeightsLab />
+
+ジャンプがセル $i\pm1$ に掛かった瞬間、紫の2次式 $P_c$ が大きく波打ち、重み $w_0$ が0へ落ちる様子に注目してください。Dataをsmooth sineに切り替え、epsilonを1e-12とh²で切り替えると、滑らかな波形なのに1e-12側だけ $w_0$ が0.5から大きく外れる瞬間が見えます。これが次数低下の正体です。
+
+## Q1. セル幅がばらばらなとき、多項式はどう組み立てるのか
+
+セル $i$ 内の再構成多項式を局所座標 $\xi=(x-x_i)/h_i$ で書きます。条件は2種類です。第一に、自セルの平均は厳密に守ります。これで保存形になります。第二に、近傍セルの平均は「できるだけ」合わせます。近傍の数が未知数より多いので最小二乗です。
+
+この制約付き最小二乗をラグランジュ乗数(制約を目的関数に組み込む係数)$\lambda$ で書くと次のようになります。
+
+$$
+J(a,\lambda)=\sum_{j\in S_i}\Big(\overline{p}^{\,j}-\bar u_j\Big)^2+\lambda\Big(\overline{p}^{\,i}-\bar u_i\Big),\qquad p(\xi)=a_0+\sum_{k\ge1}a_k\,\xi^k
+$$
+
+$\overline{p}^{\,j}$ は多項式のセル $j$ 平均、$S_i$ は近傍集合、$\bar u_j$ はセル平均値です。$a_k$ と $\lambda$ で微分して0と置くと、オイラー–ラグランジュ条件が得られます。行列にまとめるとKKT系(制約付き最適化の1次条件の連立式)になります。ここで $\lambda$ と $a_0$ を消去すると、ずっとすっきりします。基底から自セル平均をあらかじめ引いておけば、制約は自動的に満たされます。
+
+$$
+p_i(\xi)=\bar u_i+\sum_{k=1}^{2}a_k\big(\xi^k-\overline{\xi^k}^{\,i}\big),\qquad A^{\!\top}\!A\,a=A^{\!\top}(\bar u_{S}-\bar u_i)
+$$
+
+$A_{jk}=\overline{\xi^k}^{\,j}-\overline{\xi^k}^{\,i}$ は近傍セル $j$ の基底平均から自セル平均を引いた値です。1Dでは $\overline{\xi}^{\,i}=0$、$\overline{\xi^2}^{\,i}=1/12$ です。$A$ は格子だけに依存します。そこで $(A^\top A)^{-1}A^\top$ をセルごとに一度計算しておけば、時間発展中は行列–ベクトル積ひとつで係数が出ます。
+
+この方式は[DGの記事](/ja/posts/2026-04-20-discontinuous-galerkin-method-cfd/)のセル内多項式に似ています。違いは係数の出どころです。DGは係数を未知数として直接時間発展させます。WENOは毎ステップ近傍平均から取り出し直します。
+
+## Q2. 振動指示子はなぜ事前計算できるのか
+
+どの候補が滑らかかを測る尺度が滑らかさ指標 $\beta$ です。多項式の導関数の2乗をセル上で積分します。
+
+$$
+\beta=\sum_{l=1}^{r}\int_{\Omega_i}h_i^{2l-1}\Big(\frac{\partial^l p}{\partial x^l}\Big)^2dx=\sum_{k,q}a_k\,a_q\,\mathrm{OI}_{kq},\qquad \mathrm{OI}_{kq}=\sum_{l=1}^{r}\int_{-1/2}^{1/2}\frac{d^l\phi_k}{d\xi^l}\frac{d^l\phi_q}{d\xi^l}\,d\xi
+$$
+
+$r$ は多項式次数、$\phi_k=\xi^k-\overline{\xi^k}^{\,i}$ は基底です。要は2つ目の等号です。$\beta$ は係数 $a$ の二次形式で、その行列 $\mathrm{OI}$(oscillation indicator、振動指示行列)は基底とセル形状だけで決まります。解とは無関係です。非構造格子ではセルごとにこの積分が異なるので高価に見えますが、前処理で一度計算すれば済みます。
+
+1Dの2次式で計算すると $\mathrm{OI}=\mathrm{diag}(1,\,13/3)$ です。直線候補は $\beta=b^2$ とさらに単純です。定数項は微分で消えるので、平均保存の条件は $\beta$ に影響しません。
+
+## Q3. CWENOZは候補をどう混ぜるのか
+
+古典的なWENOは小さなステンシルの多項式を混ぜて大きな多項式を「再現」します。そのため線形重みが位置ごとに決まり、非構造格子では負になることもあります。CWENOは順序を逆にします。大きな多項式 $P_c$ から小さな候補を引いて $P_{\mathrm{opt}}$ を作ります。
+
+$$
+P_{\mathrm{opt}}=\frac{1}{d_0}\Big(P_c-d_L P_L-d_R P_R\Big),\qquad d_0=\tfrac12,\ d_L=d_R=\tfrac14
+$$
+
+$d_k$ は任意の正の数で構いません。位置に依存しないので、セル形状がどれほど悪くても負の重みの問題が起きません。これが非構造格子でCWENOが好まれる理由です。非線形重みはWENO-Zの形で与えます。
+
+$$
+\alpha_k=d_k\Big(1+\frac{\tau}{\beta_k+\varepsilon}\Big),\qquad \omega_k=\frac{\alpha_k}{\sum_m\alpha_m},\qquad \tau=\tfrac12\big(|\beta_0-\beta_L|+|\beta_0-\beta_R|\big)
+$$
+
+$\tau$ は候補間の滑らかさの差です。すべての $\beta$ が近ければ $\tau/\beta$ が小さく、$\omega_k\to d_k$、つまり $P_c$ がそのまま復元されます。ひとつの候補だけがジャンプを含むと、その $\beta$ だけが大きくなって重みを失います。最終的な再構成は $\omega_0P_{\mathrm{opt}}+\omega_LP_L+\omega_RP_R$ です。3つの候補はどれもセル平均が $\bar u_i$ なので、混ぜても保存性は保たれます。
+
+## Q4. 実際に何次が出るのか
+
+セル幅を $\pm25\%$ ランダムに揺らした1D周期格子を作ります。非構造格子の1D縮小版です。線形移流 $u_t+u_x=0$ を風上フラックスとSSP-RK3(強安定性保存3段ルンゲ–クッタ)で1周期回します。比較は3通りです。制限なしの最小二乗2次式(LSQ)、CWENOZ $\varepsilon=10^{-12}$、CWENOZ $\varepsilon=h_i^2$ です。
+
+```python
+import numpy as np
+
+def make_grid(n, r, seed=1):
+    # セル幅をランダムに揺らした1D周期格子(非構造格子の1D縮小版)
+    rng = np.random.default_rng(seed)
+    h = 1.0 + r * (rng.random(n) - 0.5)
+    h /= h.sum()
+    xf = np.concatenate([[0.0], np.cumsum(h)])
+    return h, 0.5 * (xf[:-1] + xf[1:])
+
+def xi_moments(h, xc, i, off, kmax):
+    # セルiの局所座標 ξ=(x-x_i)/h_i で見た近傍セルの ξ^k 平均, k=1..kmax
+    n = len(h); j = (i + off) % n
+    wrap = (i + off) // n                     # 周期境界を越えたら ±1
+    d = xc[j] + wrap - xc[i]
+    a = (d - h[j] / 2) / h[i]; b = (d + h[j] / 2) / h[i]
+    return np.array([(b**(k + 1) - a**(k + 1)) / ((k + 1) * (b - a)) for k in range(1, kmax + 1)])
+
+def build_lsq(h, xc):
+    # 自セル平均を厳密に守る制約付き最小二乗(ラグランジュ乗数を消去した形)
+    # p(ξ) = u_i + a1·ξ + a2·(ξ² - 1/12),  近傍4セルの平均に最小二乗で合わせる
+    n = len(h); m = np.array([0.0, 1.0 / 12.0])
+    G = np.zeros((n, 2, 4)); BL = np.zeros(n); BR = np.zeros(n)
+    for i in range(n):
+        A = np.array([xi_moments(h, xc, i, o, 2) - m for o in (-2, -1, 1, 2)])
+        G[i] = np.linalg.solve(A.T @ A, A.T)          # 事前計算: a = G·(u_nb - u_i)
+        BL[i] = 1.0 / xi_moments(h, xc, i, -1, 1)[0]  # 1次候補: 左隣を厳密に通る
+        BR[i] = 1.0 / xi_moments(h, xc, i, +1, 1)[0]  # 1次候補: 右隣を厳密に通る
+    return G, BL, BR
+
+def cweno_faces(u, ops, eps, h):
+    # 各セルの右面(ξ=+1/2)の値。eps=None なら制限なしの中央2次式
+    G, BL, BR = ops
+    nb = np.stack([np.roll(u, 2), np.roll(u, 1), np.roll(u, -1), np.roll(u, -2)], 1) - u[:, None]
+    a = np.einsum('nij,nj->ni', G, nb)
+    x = 0.5; q2 = x * x - 1 / 12
+    if eps is None:
+        return u + a[:, 0] * x + a[:, 1] * q2
+    bl = BL * nb[:, 1]; br = BR * nb[:, 2]
+    d0, dl, dr = 0.5, 0.25, 0.25
+    o1 = (a[:, 0] - dl * bl - dr * br) / d0; o2 = a[:, 1] / d0   # P_opt = (P_c - dL P_L - dR P_R)/d0
+    b0 = o1**2 + (13 / 3) * o2**2                     # β = aᵀ·OI·a, OI = diag(1, 13/3)
+    b_l, b_r = bl**2, br**2
+    tau = 0.5 * (np.abs(b0 - b_l) + np.abs(b0 - b_r))
+    e = eps(h) if callable(eps) else eps
+    al0 = d0 * (1 + tau / (b0 + e)); all_ = dl * (1 + tau / (b_l + e)); alr = dr * (1 + tau / (b_r + e))
+    s = al0 + all_ + alr
+    return u + (al0 * (o1 * x + o2 * q2) + all_ * bl * x + alr * br * x) / s
+
+def march_rk3(u0, h, ops, eps, T=1.0, cfl=0.4):
+    # 線形移流 u_t + u_x = 0、風上フラックス + SSP-RK3
+    def rhs(v):
+        f = cweno_faces(v, ops, eps, h)
+        return -(f - np.roll(f, 1)) / h
+    u = u0.copy(); t = 0.0; dt0 = cfl * h.min()
+    while t < T - 1e-14:
+        dt = min(dt0, T - t)
+        u1 = u + dt * rhs(u); u2 = 0.75 * u + 0.25 * (u1 + dt * rhs(u1))
+        u = u / 3 + 2 / 3 * (u2 + dt * rhs(u2)); t += dt
+    return u
+
+def cell_average(f, h, xc, q=8):
+    g, w = np.polynomial.legendre.leggauss(q)
+    return sum(wk * f(xc + 0.5 * h * gk) for gk, wk in zip(g, w)) / 2
+
+schemes = [("LSQ", None), ("eps=1e-12", 1e-12), ("eps=h^2", lambda h: h**2)]
+
+print("[smooth] sin(2πx), T=1, r=0.5   L1 error (order)")
+print("   N " + "".join(f"{s:>20s}" for s, _ in schemes))
+prev = None
+for n in (20, 40, 80, 160, 320):
+    h, xc = make_grid(n, 0.5); ops = build_lsq(h, xc)
+    u0 = cell_average(lambda x: np.sin(2 * np.pi * x), h, xc)
+    err = [np.sum(h * np.abs(march_rk3(u0, h, ops, e) - u0)) for _, e in schemes]
+    row = "".join(f"{e:12.3e} ({'  -- ' if prev is None else f'{np.log2(p / e):5.2f}'})" for e, p in zip(err, prev or err))
+    print(f"{n:4d} {row}"); prev = err
+
+print("\n[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1")
+h, xc = make_grid(100, 0.5); ops = build_lsq(h, xc)
+sq = lambda x: np.where((x > 0.2) & (x < 0.5), 1.0, 0.0) + np.exp(-300 * (x - 0.75)**2)
+u0 = cell_average(sq, h, xc)
+peak0 = u0[xc > 0.6].max()
+print(f"  initial TV={np.sum(np.abs(u0 - np.roll(u0, 1))):.3f}, gauss peak={peak0:.4f}")
+for name, e in schemes:
+    u = march_rk3(u0, h, ops, e)
+    tv = np.sum(np.abs(u - np.roll(u, 1)))
+    print(f"  {name:>10s}: max={u.max():.4f}  min={u.min():+.4f}  TV={tv:.3f}  gauss peak={u[xc > 0.6].max():.4f}")
+```
+
+```text
+[smooth] sin(2πx), T=1, r=0.5   L1 error (order)
+   N                  LSQ           eps=1e-12             eps=h^2
+  20    3.385e-02 (  -- )   5.752e-02 (  -- )   4.001e-02 (  -- )
+  40    4.451e-03 ( 2.93)   1.838e-02 ( 1.65)   4.664e-03 ( 3.10)
+  80    5.638e-04 ( 2.98)   4.476e-03 ( 2.04)   5.867e-04 ( 2.99)
+ 160    7.105e-05 ( 2.99)   9.948e-04 ( 2.17)   7.105e-05 ( 3.05)
+ 320    8.918e-06 ( 2.99)   2.082e-04 ( 2.26)   8.918e-06 ( 2.99)
+
+[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1
+  initial TV=3.994, gauss peak=0.9970
+         LSQ: max=1.0588  min=-0.0582  TV=4.219  gauss peak=0.8541
+   eps=1e-12: max=1.0000  min=-0.0000  TV=3.519  gauss peak=0.7665
+     eps=h^2: max=1.0203  min=-0.0312  TV=3.799  gauss peak=0.8040
+```
+
+上のコードをブラウザで直接動かしてみましょう。3つのスキームが同じ揺らした格子上で同時に1周期を回ります。
+
+<CwenoSquareWaveRace />
+
+既定値(N=100、r=0.5)で最後まで回すと、maxは出力ブロックと同様に約1.059 / 1.000 / 1.020になります。格子は別の乱数で揺らしているので、4桁目は少し異なります。Nを200に上げると $\varepsilon=h^2$ のオーバーシュートが縮むか、CFLを上げるとLSQのTV曲線がどう変わるか、試してみてください。
+
+## Q5. では、εは何にすべきか
+
+表から3つの数字を読みます。
+
+**2.26。** $\varepsilon=10^{-12}$ の正弦波での次数です。2次多項式を使っているのに3次が出ません。原因は極値付近です。正弦波の頂上では $u'\approx0$ なので、すべての $\beta$ が $O(h^4)$ まで小さくなります。ところが $\tau$ も同じ大きさです。比 $\tau/\beta$ が $O(1)$ のまま残るので、重みが $d_k$ から大きく外れます。最初のvizのsmoothモードで見た $w_0$ の揺れがこれです。その数セルで精度が1次に落ち、全体のL1次数が2付近へ引きずられます。
+
+**同じ桁。** N=160と320で、LSQと $\varepsilon=h^2$ の誤差は $7.105\times10^{-5}$、$8.918\times10^{-6}$ と有効数字まで一致します。$\varepsilon=h^2$ は滑らかな領域の $\beta$ と同じ大きさです。そのため $\tau/(\beta+\varepsilon)$ が $O(h^2)$ に抑え込まれ、重みが線形重みに張り付きます。CWENOは線形重みのとき $P_c$ を厳密に復元するよう設計されています。結果がLSQと一致するのは当然です。
+
+**1.0203。** その代償です。不連続は数ステップで2〜3セルに広がります。するとジャンプを含む候補の $\beta$ も $10^{-2}$ 程度まで小さくなります。平坦な側の $\beta$ はほぼ0ですが、分母には $\varepsilon=10^{-4}$ が敷かれています。2つの重みの比は $\beta_{\text{jump}}/\varepsilon\sim10^2$ 止まりです。振動する $P_{\mathrm{opt}}$ が1%ほど混ざり、それが2%のオーバーシュートになります。$\varepsilon=10^{-12}$ ではこの比が $10^{10}$ なのでオーバーシュートはゼロです。
+
+まとめると、$\varepsilon$ は「これより小さい $\beta$ は平坦とみなす」という下限値です。下限を解の滑らかさの尺度($h^2$)に合わせれば次数が得られ、0に寄せれば単調性が得られます。ガウス頂点0.854 / 0.767 / 0.804も同じ話です。オーバーシュートを消した代償として、頂点が最も削られました。別の方法で低散逸を狙う試みは[TENOの記事](/ja/posts/2026-04-25-teno-low-dissipation-shock-capturing/)で扱いました。
+
+## この1D縮小版が省いたもの
+
+実際の非構造格子は2D・3Dです。2次多項式の未知数は5個(2D)や9個(3D)に増え、近傍の選び方が問題の半分になります。セルが片側に偏ると $A^\top A$ の条件数が悪化します。そのため実務コードはQR分解やスケーリングを使います。方向ごとの候補ステンシルも2つではなく面の数だけ必要です。
+
+$\varepsilon=h^2$ には単位の問題もあります。ここでは $\beta$ を $\xi$ 座標で正規化したので、$h^2$ が自然な下限になりました。$\beta$ を物理座標で計算するコードでは、同じ $h^2$ がまったく別の意味になります。解の振幅が1でない場合も、$\varepsilon$ を振幅に合わせてスケールする必要があります。最後に、この実験は線形移流だけを見ています。オイラー方程式では、特性変数分解をするかどうかでオーバーシュート量がまた変わります。
+
+## 非構造WENOコードを引き継いだら最初に探す定数
+
+重み式の `eps` を探します。その値が固定定数なのか、セルサイズに結び付いているのかを見ます。次に $\beta$ がどの座標系で計算されているかを確認します。この2行が、そのコードの滑らかな解での次数と衝撃波付近のオーバーシュートを同時に決めます。検証ケースは、揺らした格子上の正弦波1周期と矩形波1周期の2つで十分です。次数表に2.2付近の数字が見えたら、多項式より先に $\varepsilon$ を疑いましょう。

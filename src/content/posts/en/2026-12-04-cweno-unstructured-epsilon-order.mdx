@@ -1,0 +1,210 @@
+---
+title: "The ε Added to Avoid Division by Zero Turned a Third-Order Scheme into Second Order — CWENOZ Reconstruction on Unstructured Grids"
+date: 2026-12-04
+description: "On a jittered grid, CWENOZ with ε=1e-12 drops to order 2.26 on a sine wave, while ε=h² keeps third order but lets a square wave overshoot by 2%. Reproduced in 1D."
+tags: ["CWENO", "WENO", "Unstructured-Grid", "Shock-Capturing", "High-Order"]
+locale: en
+slug: 2026-12-04-cweno-unstructured-epsilon-order
+takeaway: "The ε in CWENOZ is not a safety guard but a floor for smoothness. Set it to 1e-12 and smooth solutions fall to second order; set it to h² and you keep third order but overshoot 2% next to jumps."
+draft: false
+---
+import { CwenoStencilWeightsLab } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoStencilWeightsLab'
+import { CwenoSquareWaveRace } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoSquareWaveRace'
+
+## The number meant to prevent division by zero sets the order
+
+Every WENO weight formula has a tiny $\varepsilon$ in its denominator. Most codes write `1e-12` or `1e-6` there and move on. It looks like a guard against dividing by zero. Yet that one number changes the order of accuracy. Advecting a sine wave once around a jittered grid gave order 2.26 with $\varepsilon=10^{-12}$ and 2.99 with $\varepsilon=h^2$. On a square wave the ranking flips. This post builds CWENOZ (central WENO-Z) reconstruction for unstructured grids from scratch, then shows in numbers what $\varepsilon$ buys and what it costs.
+
+CWENO (central WENO) blends candidate polynomials. One is a large quadratic fitted to five neighboring cells. The other two are lines, each fitted to one neighbor on the left or right. In smooth regions the quadratic wins. When a jump appears, weight shifts toward the line that avoids it. Every cell has a different width, so there is no closed-form coefficient formula. Each cell solves its own small least-squares problem.
+
+Try it yourself in the simulation below. A jump slides across a five-cell stencil with jittered widths.
+
+<CwenoStencilWeightsLab />
+
+Watch the purple quadratic $P_c$ swing wildly as the jump enters cell $i\pm1$, and watch $w_0$ drop to zero. Switch Data to the smooth sine and toggle epsilon between 1e-12 and h². Even on a smooth wave, only the 1e-12 setting shows moments where $w_0$ strays far from 0.5. That is where the order goes.
+
+## Q1. How do you build a polynomial when every cell has a different width?
+
+Write the reconstruction in cell $i$ using the local coordinate $\xi=(x-x_i)/h_i$. There are two kinds of conditions. First, the cell's own average must be matched exactly; that is what makes the scheme conservative. Second, neighbor averages are matched "as well as possible." There are more neighbors than unknowns, so this is least squares.
+
+With a Lagrange multiplier $\lambda$ (a coefficient that folds the constraint into the objective), the constrained problem reads:
+
+$$
+J(a,\lambda)=\sum_{j\in S_i}\Big(\overline{p}^{\,j}-\bar u_j\Big)^2+\lambda\Big(\overline{p}^{\,i}-\bar u_i\Big),\qquad p(\xi)=a_0+\sum_{k\ge1}a_k\,\xi^k
+$$
+
+Here $\overline{p}^{\,j}$ is the polynomial's average over cell $j$, $S_i$ is the neighbor set, and $\bar u_j$ is the cell average. Setting derivatives with respect to $a_k$ and $\lambda$ to zero gives the Euler–Lagrange conditions. Collected into a matrix, they form a KKT system (the first-order equations of constrained optimization). Eliminating $\lambda$ and $a_0$ makes it much cleaner. If you subtract the cell's own average from each basis function, the constraint holds automatically.
+
+$$
+p_i(\xi)=\bar u_i+\sum_{k=1}^{2}a_k\big(\xi^k-\overline{\xi^k}^{\,i}\big),\qquad A^{\!\top}\!A\,a=A^{\!\top}(\bar u_{S}-\bar u_i)
+$$
+
+$A_{jk}=\overline{\xi^k}^{\,j}-\overline{\xi^k}^{\,i}$ is the basis average over neighbor $j$ minus that over the cell itself. In 1D, $\overline{\xi}^{\,i}=0$ and $\overline{\xi^2}^{\,i}=1/12$. $A$ depends only on the grid. Precompute $(A^\top A)^{-1}A^\top$ once per cell, and during time stepping each set of coefficients costs a single matrix–vector product.
+
+This resembles the in-cell polynomial of the [DG post](/en/posts/2026-04-20-discontinuous-galerkin-method-cfd/). The difference is where the coefficients come from. DG advances them directly as unknowns. WENO re-extracts them from neighbor averages at every step.
+
+## Q2. Why can the oscillation indicator be precomputed?
+
+The measure of how smooth a candidate is is the smoothness indicator $\beta$. It integrates squared derivatives of the polynomial over the cell.
+
+$$
+\beta=\sum_{l=1}^{r}\int_{\Omega_i}h_i^{2l-1}\Big(\frac{\partial^l p}{\partial x^l}\Big)^2dx=\sum_{k,q}a_k\,a_q\,\mathrm{OI}_{kq},\qquad \mathrm{OI}_{kq}=\sum_{l=1}^{r}\int_{-1/2}^{1/2}\frac{d^l\phi_k}{d\xi^l}\frac{d^l\phi_q}{d\xi^l}\,d\xi
+$$
+
+$r$ is the polynomial degree and $\phi_k=\xi^k-\overline{\xi^k}^{\,i}$ is the basis. The second equality is the key. $\beta$ is a quadratic form in the coefficients $a$, and its matrix $\mathrm{OI}$ (oscillation indicator) depends only on the basis and the cell shape. It has nothing to do with the solution. On an unstructured grid the integral differs per cell, which looks expensive, but it is done once in preprocessing.
+
+For a 1D quadratic, $\mathrm{OI}=\mathrm{diag}(1,\,13/3)$. A linear candidate is even simpler: $\beta=b^2$. The constant term vanishes under differentiation, so the mean-preserving constraint never touches $\beta$.
+
+## Q3. How does CWENOZ blend the candidates?
+
+Classic WENO combines small-stencil polynomials to "reproduce" a large one. The linear weights therefore depend on position, and on unstructured grids they can turn negative. CWENO reverses the order. It subtracts the small candidates from the large polynomial $P_c$ to define $P_{\mathrm{opt}}$.
+
+$$
+P_{\mathrm{opt}}=\frac{1}{d_0}\Big(P_c-d_L P_L-d_R P_R\Big),\qquad d_0=\tfrac12,\ d_L=d_R=\tfrac14
+$$
+
+The $d_k$ can be any positive numbers. They don't depend on position, so no matter how bad the cells are, negative weights never appear. That is why CWENO is favored on unstructured grids. The nonlinear weights take the WENO-Z form.
+
+$$
+\alpha_k=d_k\Big(1+\frac{\tau}{\beta_k+\varepsilon}\Big),\qquad \omega_k=\frac{\alpha_k}{\sum_m\alpha_m},\qquad \tau=\tfrac12\big(|\beta_0-\beta_L|+|\beta_0-\beta_R|\big)
+$$
+
+$\tau$ measures how much the candidates disagree in smoothness. When all $\beta$ are similar, $\tau/\beta$ is small, $\omega_k\to d_k$, and $P_c$ is recovered exactly. When one candidate contains a jump, only its $\beta$ grows and it loses weight. The final reconstruction is $\omega_0P_{\mathrm{opt}}+\omega_LP_L+\omega_RP_R$. All three candidates have cell average $\bar u_i$, so blending keeps conservation intact.
+
+## Q4. What order do you actually get?
+
+Build a 1D periodic grid with cell widths randomly jittered by $\pm25\%$. It is a 1D stand-in for an unstructured grid. Advect $u_t+u_x=0$ for one period with an upwind flux and SSP-RK3 (strong-stability-preserving three-stage Runge–Kutta). Compare three options: the unlimited least-squares quadratic (LSQ), CWENOZ with $\varepsilon=10^{-12}$, and CWENOZ with $\varepsilon=h_i^2$.
+
+```python
+import numpy as np
+
+def make_grid(n, r, seed=1):
+    # 1D periodic grid with randomly jittered cell widths (a 1D stand-in for an unstructured grid)
+    rng = np.random.default_rng(seed)
+    h = 1.0 + r * (rng.random(n) - 0.5)
+    h /= h.sum()
+    xf = np.concatenate([[0.0], np.cumsum(h)])
+    return h, 0.5 * (xf[:-1] + xf[1:])
+
+def xi_moments(h, xc, i, off, kmax):
+    # average of ξ^k over a neighbor cell, in cell i's local coordinate ξ=(x-x_i)/h_i, k=1..kmax
+    n = len(h); j = (i + off) % n
+    wrap = (i + off) // n                     # ±1 when crossing the periodic boundary
+    d = xc[j] + wrap - xc[i]
+    a = (d - h[j] / 2) / h[i]; b = (d + h[j] / 2) / h[i]
+    return np.array([(b**(k + 1) - a**(k + 1)) / ((k + 1) * (b - a)) for k in range(1, kmax + 1)])
+
+def build_lsq(h, xc):
+    # constrained least squares that keeps the cell's own average exactly (Lagrange multiplier eliminated)
+    # p(ξ) = u_i + a1·ξ + a2·(ξ² - 1/12),  least-squares fit to 4 neighbor averages
+    n = len(h); m = np.array([0.0, 1.0 / 12.0])
+    G = np.zeros((n, 2, 4)); BL = np.zeros(n); BR = np.zeros(n)
+    for i in range(n):
+        A = np.array([xi_moments(h, xc, i, o, 2) - m for o in (-2, -1, 1, 2)])
+        G[i] = np.linalg.solve(A.T @ A, A.T)          # precomputed: a = G·(u_nb - u_i)
+        BL[i] = 1.0 / xi_moments(h, xc, i, -1, 1)[0]  # linear candidate: passes the left neighbor exactly
+        BR[i] = 1.0 / xi_moments(h, xc, i, +1, 1)[0]  # linear candidate: passes the right neighbor exactly
+    return G, BL, BR
+
+def cweno_faces(u, ops, eps, h):
+    # value at each cell's right face (ξ=+1/2). eps=None gives the unlimited central quadratic
+    G, BL, BR = ops
+    nb = np.stack([np.roll(u, 2), np.roll(u, 1), np.roll(u, -1), np.roll(u, -2)], 1) - u[:, None]
+    a = np.einsum('nij,nj->ni', G, nb)
+    x = 0.5; q2 = x * x - 1 / 12
+    if eps is None:
+        return u + a[:, 0] * x + a[:, 1] * q2
+    bl = BL * nb[:, 1]; br = BR * nb[:, 2]
+    d0, dl, dr = 0.5, 0.25, 0.25
+    o1 = (a[:, 0] - dl * bl - dr * br) / d0; o2 = a[:, 1] / d0   # P_opt = (P_c - dL P_L - dR P_R)/d0
+    b0 = o1**2 + (13 / 3) * o2**2                     # β = aᵀ·OI·a, OI = diag(1, 13/3)
+    b_l, b_r = bl**2, br**2
+    tau = 0.5 * (np.abs(b0 - b_l) + np.abs(b0 - b_r))
+    e = eps(h) if callable(eps) else eps
+    al0 = d0 * (1 + tau / (b0 + e)); all_ = dl * (1 + tau / (b_l + e)); alr = dr * (1 + tau / (b_r + e))
+    s = al0 + all_ + alr
+    return u + (al0 * (o1 * x + o2 * q2) + all_ * bl * x + alr * br * x) / s
+
+def march_rk3(u0, h, ops, eps, T=1.0, cfl=0.4):
+    # linear advection u_t + u_x = 0, upwind flux + SSP-RK3
+    def rhs(v):
+        f = cweno_faces(v, ops, eps, h)
+        return -(f - np.roll(f, 1)) / h
+    u = u0.copy(); t = 0.0; dt0 = cfl * h.min()
+    while t < T - 1e-14:
+        dt = min(dt0, T - t)
+        u1 = u + dt * rhs(u); u2 = 0.75 * u + 0.25 * (u1 + dt * rhs(u1))
+        u = u / 3 + 2 / 3 * (u2 + dt * rhs(u2)); t += dt
+    return u
+
+def cell_average(f, h, xc, q=8):
+    g, w = np.polynomial.legendre.leggauss(q)
+    return sum(wk * f(xc + 0.5 * h * gk) for gk, wk in zip(g, w)) / 2
+
+schemes = [("LSQ", None), ("eps=1e-12", 1e-12), ("eps=h^2", lambda h: h**2)]
+
+print("[smooth] sin(2πx), T=1, r=0.5   L1 error (order)")
+print("   N " + "".join(f"{s:>20s}" for s, _ in schemes))
+prev = None
+for n in (20, 40, 80, 160, 320):
+    h, xc = make_grid(n, 0.5); ops = build_lsq(h, xc)
+    u0 = cell_average(lambda x: np.sin(2 * np.pi * x), h, xc)
+    err = [np.sum(h * np.abs(march_rk3(u0, h, ops, e) - u0)) for _, e in schemes]
+    row = "".join(f"{e:12.3e} ({'  -- ' if prev is None else f'{np.log2(p / e):5.2f}'})" for e, p in zip(err, prev or err))
+    print(f"{n:4d} {row}"); prev = err
+
+print("\n[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1")
+h, xc = make_grid(100, 0.5); ops = build_lsq(h, xc)
+sq = lambda x: np.where((x > 0.2) & (x < 0.5), 1.0, 0.0) + np.exp(-300 * (x - 0.75)**2)
+u0 = cell_average(sq, h, xc)
+peak0 = u0[xc > 0.6].max()
+print(f"  initial TV={np.sum(np.abs(u0 - np.roll(u0, 1))):.3f}, gauss peak={peak0:.4f}")
+for name, e in schemes:
+    u = march_rk3(u0, h, ops, e)
+    tv = np.sum(np.abs(u - np.roll(u, 1)))
+    print(f"  {name:>10s}: max={u.max():.4f}  min={u.min():+.4f}  TV={tv:.3f}  gauss peak={u[xc > 0.6].max():.4f}")
+```
+
+```text
+[smooth] sin(2πx), T=1, r=0.5   L1 error (order)
+   N                  LSQ           eps=1e-12             eps=h^2
+  20    3.385e-02 (  -- )   5.752e-02 (  -- )   4.001e-02 (  -- )
+  40    4.451e-03 ( 2.93)   1.838e-02 ( 1.65)   4.664e-03 ( 3.10)
+  80    5.638e-04 ( 2.98)   4.476e-03 ( 2.04)   5.867e-04 ( 2.99)
+ 160    7.105e-05 ( 2.99)   9.948e-04 ( 2.17)   7.105e-05 ( 3.05)
+ 320    8.918e-06 ( 2.99)   2.082e-04 ( 2.26)   8.918e-06 ( 2.99)
+
+[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1
+  initial TV=3.994, gauss peak=0.9970
+         LSQ: max=1.0588  min=-0.0582  TV=4.219  gauss peak=0.8541
+   eps=1e-12: max=1.0000  min=-0.0000  TV=3.519  gauss peak=0.7665
+     eps=h^2: max=1.0203  min=-0.0312  TV=3.799  gauss peak=0.8040
+```
+
+Run the code above right in your browser. All three schemes travel one period on the same jittered grid at the same time.
+
+<CwenoSquareWaveRace />
+
+With the defaults (N=100, r=0.5), running to the end gives max ≈ 1.059 / 1.000 / 1.020, as in the output block. The grid uses a different random sequence, so the fourth digit differs slightly. Raise N to 200 and see whether the $\varepsilon=h^2$ overshoot shrinks, or raise the CFL and watch the LSQ total-variation curve.
+
+## Q5. So what should ε be?
+
+Read three numbers from the table.
+
+**2.26.** The sine-wave order for $\varepsilon=10^{-12}$. The polynomial is quadratic, yet third order never shows up. The culprit is the extrema. At the crest of a sine wave $u'\approx0$, so every $\beta$ shrinks to $O(h^4)$. But $\tau$ is just as small. The ratio $\tau/\beta$ stays $O(1)$, and the weights drift far from $d_k$. That is the $w_0$ wobble in the first viz's smooth mode. Accuracy drops to first order in those few cells, and the global L1 order is dragged toward 2.
+
+**Identical digits.** At N=160 and 320, LSQ and $\varepsilon=h^2$ give $7.105\times10^{-5}$ and $8.918\times10^{-6}$, matching to every printed digit. $\varepsilon=h^2$ is the same size as $\beta$ in smooth regions. So $\tau/(\beta+\varepsilon)$ is squeezed to $O(h^2)$ and the weights stick to the linear ones. CWENO is designed to recover $P_c$ exactly at linear weights. The result has to equal LSQ.
+
+**1.0203.** That is the price. A discontinuity smears over two or three cells within a few steps. Then the $\beta$ of the candidate containing the jump also falls to around $10^{-2}$. The flat side's $\beta$ is nearly zero, but the denominator carries $\varepsilon=10^{-4}$. The weight ratio tops out at $\beta_{\text{jump}}/\varepsilon\sim10^2$. About 1% of the oscillating $P_{\mathrm{opt}}$ leaks in, and that becomes a 2% overshoot. With $\varepsilon=10^{-12}$ the ratio is $10^{10}$, and the overshoot is zero.
+
+In short, $\varepsilon$ is a floor: "any $\beta$ below this counts as flat." Tie the floor to the solution's smoothness scale ($h^2$) and you get order. Pin it near zero and you get monotonicity. The Gaussian peaks 0.854 / 0.767 / 0.804 tell the same story. Removing the overshoot clipped the peak the most. A different route to low dissipation is covered in the [TENO post](/en/posts/2026-04-25-teno-low-dissipation-shock-capturing/).
+
+## What this 1D stand-in leaves out
+
+Real unstructured grids are 2D or 3D. A quadratic has 5 unknowns in 2D and 9 in 3D, and choosing neighbors becomes half the problem. Skewed cells degrade the conditioning of $A^\top A$, so production codes use QR factorization or scaling. Directional candidate stencils number as many as the faces, not two.
+
+$\varepsilon=h^2$ also has a units issue. Here $\beta$ is normalized in $\xi$ coordinates, which makes $h^2$ a natural floor. In a code that computes $\beta$ in physical coordinates, the same $h^2$ means something entirely different. When the solution amplitude is not 1, $\varepsilon$ must be scaled with it as well. Finally, this experiment only covers linear advection. For the Euler equations, the overshoot changes again depending on whether you reconstruct in characteristic variables.
+
+## The constant to look up first when you inherit an unstructured WENO code
+
+Find `eps` in the weight formula. Check whether it is a fixed constant or tied to cell size. Then check which coordinate system $\beta$ is computed in. Those two lines set both the smooth-solution order and the overshoot near shocks. For verification, two cases are enough: one period of a sine wave and one period of a square wave on a jittered grid. If the order table shows numbers near 2.2, suspect $\varepsilon$ before the polynomial.

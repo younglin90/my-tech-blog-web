@@ -107,6 +107,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "CubicMomentGapDial": lazyViz(() => import("@/components/post-viz/2026-09-16-lbm-cubic-defect-galilean-invariance/CubicMomentGapDial").then((m) => ({ default: m.CubicMomentGapDial }))),
   "CurvatureMeltDropletLab": lazyViz(() => import("@/components/post-viz/2026-10-09-conservative-allen-cahn-curvature-term/CurvatureMeltDropletLab").then((m) => ({ default: m.CurvatureMeltDropletLab }))),
   "CurvilinearGridMapper": lazyViz(() => import("@/components/post-viz/2026-06-17-curvilinear-coordinate-transformation-grid-metrics/CurvilinearGridMapper").then((m) => ({ default: m.CurvilinearGridMapper }))),
+  "CwenoSquareWaveRace": lazyViz(() => import("@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoSquareWaveRace").then((m) => ({ default: m.CwenoSquareWaveRace }))),
+  "CwenoStencilWeightsLab": lazyViz(() => import("@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoStencilWeightsLab").then((m) => ({ default: m.CwenoStencilWeightsLab }))),
   "CycleEfficiencyCurve": lazyViz(() => import("@/components/post-viz/2026-06-25-otto-diesel-air-standard-cycle/CycleEfficiencyCurve").then((m) => ({ default: m.CycleEfficiencyCurve }))),
   "CylinderWakeSeparation": lazyViz(() => import("@/components/post-viz/2026-06-09-drag-crisis-boundary-layer-separation/CylinderWakeSeparation").then((m) => ({ default: m.CylinderWakeSeparation }))),
   "D2Q9CollisionRelaxation": lazyViz(() => import("@/components/post-viz/2026-05-25-lbm-equilibrium-hermite-d2q9/D2Q9CollisionRelaxation").then((m) => ({ default: m.D2Q9CollisionRelaxation }))),

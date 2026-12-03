@@ -1,0 +1,210 @@
+---
+title: "为防止除以零而加的ε把三阶格式变成了二阶 — 非结构网格上的CWENOZ重构"
+date: 2026-12-04
+description: "在扰动网格上，CWENOZ取ε=1e-12时正弦波精度降到2.26阶，取ε=h²时保住三阶，但方波会冲出2%。用一维算例复现。"
+tags: ["CWENO", "WENO", "Unstructured-Grid", "Shock-Capturing", "High-Order"]
+locale: zh
+slug: 2026-12-04-cweno-unstructured-epsilon-order
+takeaway: "CWENOZ中的ε不是保险，而是“光滑度的下限”。取1e-12时光滑解掉到二阶；取h²时保住三阶，但间断旁边会冲出2%。"
+draft: false
+---
+import { CwenoStencilWeightsLab } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoStencilWeightsLab'
+import { CwenoSquareWaveRace } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoSquareWaveRace'
+
+## 防止除以零的数决定了精度阶
+
+WENO权重公式的分母里有一个小数 $\varepsilon$。大多数代码写上 `1e-12` 或 `1e-6` 就不管了。它看起来只是防止除以零的保护。可正是这一个数改变了精度阶。在扰动网格上把正弦波平移一整圈，$\varepsilon=10^{-12}$ 得到2.26阶，$\varepsilon=h^2$ 得到2.99阶。换成方波，排名又反过来。本文从零搭建面向非结构网格的CWENOZ（中心WENO-Z）重构，再用数字说明 $\varepsilon$ 换来了什么、付出了什么。
+
+CWENO（central WENO）把几个候选多项式混合起来。一个是拟合相邻五个单元的大二次多项式。另外两个是直线，分别只拟合左边或右边的一个邻居。光滑区域用大二次式。出现跳跃时，权重转向避开跳跃的那条直线。每个单元宽度都不同，所以没有现成的系数公式。每个单元各自求解一个小最小二乘问题。
+
+在下面的模拟中亲手操作一下。一个跳跃从宽度被扰动的五单元模板上滑过。
+
+<CwenoStencilWeightsLab />
+
+注意跳跃进入单元 $i\pm1$ 的瞬间，紫色二次式 $P_c$ 剧烈摆动，权重 $w_0$ 跌到零。把Data切到smooth sine，再在1e-12和h²之间切换epsilon：即使波形光滑，也只有1e-12一侧会出现 $w_0$ 远离0.5的时刻。这就是降阶的根源。
+
+## Q1. 单元宽度各不相同时，多项式怎么建
+
+用局部坐标 $\xi=(x-x_i)/h_i$ 写出单元 $i$ 内的重构多项式。条件有两类。第一，本单元平均值必须严格满足，这样格式才守恒。第二，邻居单元平均值“尽量”满足。邻居比未知数多，所以是最小二乘。
+
+用拉格朗日乘子（把约束并入目标函数的系数）$\lambda$ 写出这个约束最小二乘：
+
+$$
+J(a,\lambda)=\sum_{j\in S_i}\Big(\overline{p}^{\,j}-\bar u_j\Big)^2+\lambda\Big(\overline{p}^{\,i}-\bar u_i\Big),\qquad p(\xi)=a_0+\sum_{k\ge1}a_k\,\xi^k
+$$
+
+$\overline{p}^{\,j}$ 是多项式在单元 $j$ 上的平均，$S_i$ 是邻居集合，$\bar u_j$ 是单元平均值。对 $a_k$ 和 $\lambda$ 求导并令其为零，得到欧拉–拉格朗日条件。写成矩阵就是KKT方程组（约束优化的一阶条件）。再消去 $\lambda$ 和 $a_0$，形式会清爽得多。只要事先从基函数中减去本单元平均，约束就自动满足。
+
+$$
+p_i(\xi)=\bar u_i+\sum_{k=1}^{2}a_k\big(\xi^k-\overline{\xi^k}^{\,i}\big),\qquad A^{\!\top}\!A\,a=A^{\!\top}(\bar u_{S}-\bar u_i)
+$$
+
+$A_{jk}=\overline{\xi^k}^{\,j}-\overline{\xi^k}^{\,i}$ 是邻居单元 $j$ 上的基函数平均减去本单元平均。一维中 $\overline{\xi}^{\,i}=0$，$\overline{\xi^2}^{\,i}=1/12$。$A$ 只依赖网格。因此每个单元预先算一次 $(A^\top A)^{-1}A^\top$，时间推进时一次矩阵–向量乘法就能得到系数。
+
+这和[DG一文](/zh/posts/2026-04-20-discontinuous-galerkin-method-cfd/)中的单元内多项式很像。区别在于系数从哪里来。DG把系数当作未知量直接推进。WENO每一步都从邻居平均值中重新提取。
+
+## Q2. 振荡指示器为什么可以预先计算
+
+衡量候选是否光滑的尺度是光滑指示子 $\beta$。它把多项式导数的平方在单元上积分。
+
+$$
+\beta=\sum_{l=1}^{r}\int_{\Omega_i}h_i^{2l-1}\Big(\frac{\partial^l p}{\partial x^l}\Big)^2dx=\sum_{k,q}a_k\,a_q\,\mathrm{OI}_{kq},\qquad \mathrm{OI}_{kq}=\sum_{l=1}^{r}\int_{-1/2}^{1/2}\frac{d^l\phi_k}{d\xi^l}\frac{d^l\phi_q}{d\xi^l}\,d\xi
+$$
+
+$r$ 是多项式次数，$\phi_k=\xi^k-\overline{\xi^k}^{\,i}$ 是基函数。关键在第二个等号。$\beta$ 是系数 $a$ 的二次型，其矩阵 $\mathrm{OI}$（oscillation indicator，振荡指示矩阵）只由基函数和单元形状决定，与解无关。非结构网格上每个单元的积分都不同，看起来很贵，但在预处理阶段算一次就够了。
+
+一维二次式算出来 $\mathrm{OI}=\mathrm{diag}(1,\,13/3)$。直线候选更简单，$\beta=b^2$。常数项在求导后消失，所以保平均的约束不影响 $\beta$。
+
+## Q3. CWENOZ如何混合候选
+
+经典WENO用小模板多项式拼出大多项式。因此线性权重随位置而定，在非结构网格上甚至会变成负数。CWENO把顺序倒过来。从大多项式 $P_c$ 中减去小候选，构造 $P_{\mathrm{opt}}$。
+
+$$
+P_{\mathrm{opt}}=\frac{1}{d_0}\Big(P_c-d_L P_L-d_R P_R\Big),\qquad d_0=\tfrac12,\ d_L=d_R=\tfrac14
+$$
+
+$d_k$ 可以是任意正数。它与位置无关，所以无论单元形状多差，都不会出现负权重。这就是非结构网格偏爱CWENO的原因。非线性权重采用WENO-Z形式。
+
+$$
+\alpha_k=d_k\Big(1+\frac{\tau}{\beta_k+\varepsilon}\Big),\qquad \omega_k=\frac{\alpha_k}{\sum_m\alpha_m},\qquad \tau=\tfrac12\big(|\beta_0-\beta_L|+|\beta_0-\beta_R|\big)
+$$
+
+$\tau$ 是候选之间光滑度的差异。所有 $\beta$ 都接近时，$\tau/\beta$ 很小，$\omega_k\to d_k$，$P_c$ 被原样恢复。只有一个候选含跳跃时，只有它的 $\beta$ 变大，从而失去权重。最终重构为 $\omega_0P_{\mathrm{opt}}+\omega_LP_L+\omega_RP_R$。三个候选的单元平均都是 $\bar u_i$，混合后仍然守恒。
+
+## Q4. 实际能得到几阶
+
+构造一维周期网格，单元宽度随机扰动 $\pm25\%$。这是非结构网格的一维缩影。用迎风通量和SSP-RK3（强稳定保持三步龙格–库塔）把线性对流 $u_t+u_x=0$ 推进一个周期。比较三种做法：不加限制的最小二乘二次式（LSQ）、CWENOZ $\varepsilon=10^{-12}$、CWENOZ $\varepsilon=h_i^2$。
+
+```python
+import numpy as np
+
+def make_grid(n, r, seed=1):
+    # 单元宽度随机扰动的一维周期网格（非结构网格的一维缩影）
+    rng = np.random.default_rng(seed)
+    h = 1.0 + r * (rng.random(n) - 0.5)
+    h /= h.sum()
+    xf = np.concatenate([[0.0], np.cumsum(h)])
+    return h, 0.5 * (xf[:-1] + xf[1:])
+
+def xi_moments(h, xc, i, off, kmax):
+    # 以单元i的局部坐标 ξ=(x-x_i)/h_i 计算的邻居单元 ξ^k 平均, k=1..kmax
+    n = len(h); j = (i + off) % n
+    wrap = (i + off) // n                     # 跨越周期边界时为 ±1
+    d = xc[j] + wrap - xc[i]
+    a = (d - h[j] / 2) / h[i]; b = (d + h[j] / 2) / h[i]
+    return np.array([(b**(k + 1) - a**(k + 1)) / ((k + 1) * (b - a)) for k in range(1, kmax + 1)])
+
+def build_lsq(h, xc):
+    # 严格保持本单元平均的约束最小二乘（消去拉格朗日乘子的形式）
+    # p(ξ) = u_i + a1·ξ + a2·(ξ² - 1/12),  对4个邻居平均做最小二乘拟合
+    n = len(h); m = np.array([0.0, 1.0 / 12.0])
+    G = np.zeros((n, 2, 4)); BL = np.zeros(n); BR = np.zeros(n)
+    for i in range(n):
+        A = np.array([xi_moments(h, xc, i, o, 2) - m for o in (-2, -1, 1, 2)])
+        G[i] = np.linalg.solve(A.T @ A, A.T)          # 预计算: a = G·(u_nb - u_i)
+        BL[i] = 1.0 / xi_moments(h, xc, i, -1, 1)[0]  # 线性候选：严格通过左邻居
+        BR[i] = 1.0 / xi_moments(h, xc, i, +1, 1)[0]  # 线性候选：严格通过右邻居
+    return G, BL, BR
+
+def cweno_faces(u, ops, eps, h):
+    # 每个单元右侧面（ξ=+1/2）的值。eps=None 时为不加限制的中心二次式
+    G, BL, BR = ops
+    nb = np.stack([np.roll(u, 2), np.roll(u, 1), np.roll(u, -1), np.roll(u, -2)], 1) - u[:, None]
+    a = np.einsum('nij,nj->ni', G, nb)
+    x = 0.5; q2 = x * x - 1 / 12
+    if eps is None:
+        return u + a[:, 0] * x + a[:, 1] * q2
+    bl = BL * nb[:, 1]; br = BR * nb[:, 2]
+    d0, dl, dr = 0.5, 0.25, 0.25
+    o1 = (a[:, 0] - dl * bl - dr * br) / d0; o2 = a[:, 1] / d0   # P_opt = (P_c - dL P_L - dR P_R)/d0
+    b0 = o1**2 + (13 / 3) * o2**2                     # β = aᵀ·OI·a, OI = diag(1, 13/3)
+    b_l, b_r = bl**2, br**2
+    tau = 0.5 * (np.abs(b0 - b_l) + np.abs(b0 - b_r))
+    e = eps(h) if callable(eps) else eps
+    al0 = d0 * (1 + tau / (b0 + e)); all_ = dl * (1 + tau / (b_l + e)); alr = dr * (1 + tau / (b_r + e))
+    s = al0 + all_ + alr
+    return u + (al0 * (o1 * x + o2 * q2) + all_ * bl * x + alr * br * x) / s
+
+def march_rk3(u0, h, ops, eps, T=1.0, cfl=0.4):
+    # 线性对流 u_t + u_x = 0，迎风通量 + SSP-RK3
+    def rhs(v):
+        f = cweno_faces(v, ops, eps, h)
+        return -(f - np.roll(f, 1)) / h
+    u = u0.copy(); t = 0.0; dt0 = cfl * h.min()
+    while t < T - 1e-14:
+        dt = min(dt0, T - t)
+        u1 = u + dt * rhs(u); u2 = 0.75 * u + 0.25 * (u1 + dt * rhs(u1))
+        u = u / 3 + 2 / 3 * (u2 + dt * rhs(u2)); t += dt
+    return u
+
+def cell_average(f, h, xc, q=8):
+    g, w = np.polynomial.legendre.leggauss(q)
+    return sum(wk * f(xc + 0.5 * h * gk) for gk, wk in zip(g, w)) / 2
+
+schemes = [("LSQ", None), ("eps=1e-12", 1e-12), ("eps=h^2", lambda h: h**2)]
+
+print("[smooth] sin(2πx), T=1, r=0.5   L1 error (order)")
+print("   N " + "".join(f"{s:>20s}" for s, _ in schemes))
+prev = None
+for n in (20, 40, 80, 160, 320):
+    h, xc = make_grid(n, 0.5); ops = build_lsq(h, xc)
+    u0 = cell_average(lambda x: np.sin(2 * np.pi * x), h, xc)
+    err = [np.sum(h * np.abs(march_rk3(u0, h, ops, e) - u0)) for _, e in schemes]
+    row = "".join(f"{e:12.3e} ({'  -- ' if prev is None else f'{np.log2(p / e):5.2f}'})" for e, p in zip(err, prev or err))
+    print(f"{n:4d} {row}"); prev = err
+
+print("\n[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1")
+h, xc = make_grid(100, 0.5); ops = build_lsq(h, xc)
+sq = lambda x: np.where((x > 0.2) & (x < 0.5), 1.0, 0.0) + np.exp(-300 * (x - 0.75)**2)
+u0 = cell_average(sq, h, xc)
+peak0 = u0[xc > 0.6].max()
+print(f"  initial TV={np.sum(np.abs(u0 - np.roll(u0, 1))):.3f}, gauss peak={peak0:.4f}")
+for name, e in schemes:
+    u = march_rk3(u0, h, ops, e)
+    tv = np.sum(np.abs(u - np.roll(u, 1)))
+    print(f"  {name:>10s}: max={u.max():.4f}  min={u.min():+.4f}  TV={tv:.3f}  gauss peak={u[xc > 0.6].max():.4f}")
+```
+
+```text
+[smooth] sin(2πx), T=1, r=0.5   L1 error (order)
+   N                  LSQ           eps=1e-12             eps=h^2
+  20    3.385e-02 (  -- )   5.752e-02 (  -- )   4.001e-02 (  -- )
+  40    4.451e-03 ( 2.93)   1.838e-02 ( 1.65)   4.664e-03 ( 3.10)
+  80    5.638e-04 ( 2.98)   4.476e-03 ( 2.04)   5.867e-04 ( 2.99)
+ 160    7.105e-05 ( 2.99)   9.948e-04 ( 2.17)   7.105e-05 ( 3.05)
+ 320    8.918e-06 ( 2.99)   2.082e-04 ( 2.26)   8.918e-06 ( 2.99)
+
+[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1
+  initial TV=3.994, gauss peak=0.9970
+         LSQ: max=1.0588  min=-0.0582  TV=4.219  gauss peak=0.8541
+   eps=1e-12: max=1.0000  min=-0.0000  TV=3.519  gauss peak=0.7665
+     eps=h^2: max=1.0203  min=-0.0312  TV=3.799  gauss peak=0.8040
+```
+
+在浏览器里直接运行上面的代码。三种格式在同一个扰动网格上同时走完一个周期。
+
+<CwenoSquareWaveRace />
+
+默认参数（N=100，r=0.5）跑到底，max与输出块一样约为1.059 / 1.000 / 1.020。网格用的是另一组随机数，所以第四位略有不同。可以把N调到200，看看 $\varepsilon=h^2$ 的过冲是否缩小；也可以调高CFL，观察LSQ的总变差曲线如何变化。
+
+## Q5. 那么ε该取多少
+
+从表中读三个数。
+
+**2.26。** 这是 $\varepsilon=10^{-12}$ 在正弦波上的阶数。用的是二次多项式，却得不到三阶。原因在极值附近。正弦波波峰处 $u'\approx0$，所有 $\beta$ 都缩小到 $O(h^4)$。可是 $\tau$ 也是同样的量级。比值 $\tau/\beta$ 停留在 $O(1)$，权重便大幅偏离 $d_k$。第一个可视化smooth模式里看到的 $w_0$ 抖动就是它。那几个单元的精度掉到一阶，整体L1阶数被拖到2附近。
+
+**相同的数位。** 在N=160和320时，LSQ与 $\varepsilon=h^2$ 的误差分别是 $7.105\times10^{-5}$ 和 $8.918\times10^{-6}$，每一位有效数字都相同。$\varepsilon=h^2$ 与光滑区域的 $\beta$ 同量级。于是 $\tau/(\beta+\varepsilon)$ 被压到 $O(h^2)$，权重贴住线性权重。CWENO的设计保证线性权重下精确恢复 $P_c$。结果只能与LSQ一致。
+
+**1.0203。** 这是代价。间断在几步之内就会抹开到两三个单元。于是含跳跃候选的 $\beta$ 也降到 $10^{-2}$ 左右。平坦一侧的 $\beta$ 几乎为零，但分母里垫着 $\varepsilon=10^{-4}$。两个权重之比最多只有 $\beta_{\text{jump}}/\varepsilon\sim10^2$。振荡的 $P_{\mathrm{opt}}$ 混进约1%，就变成2%的过冲。$\varepsilon=10^{-12}$ 时这个比值是 $10^{10}$，过冲为零。
+
+总结一下，$\varepsilon$ 是一个下限：“比它小的 $\beta$ 一律视为平坦”。把下限与解的光滑尺度（$h^2$）挂钩，就得到阶数；把它压到接近零，就得到单调性。高斯峰值0.854 / 0.767 / 0.804讲的是同一件事。消除过冲的代价是峰值被削得最多。用另一种思路追求低耗散的尝试，见[TENO一文](/zh/posts/2026-04-25-teno-low-dissipation-shock-capturing/)。
+
+## 这个一维缩影省略了什么
+
+真实的非结构网格是二维或三维的。二次多项式的未知数变成5个（二维）或9个（三维），邻居的选取成了问题的一半。单元偏斜时 $A^\top A$ 的条件数会变差，所以实际代码会用QR分解或缩放。方向候选模板也不是两个，而是有多少个面就需要多少个。
+
+$\varepsilon=h^2$ 还有量纲问题。这里 $\beta$ 在 $\xi$ 坐标下归一化，所以 $h^2$ 是自然的下限。如果代码在物理坐标下计算 $\beta$，同样的 $h^2$ 含义完全不同。解的幅值不为1时，$\varepsilon$ 也要按幅值缩放。最后，本实验只看了线性对流。对欧拉方程，是否做特征变量分解也会改变过冲量。
+
+## 接手非结构WENO代码时最先要查的常数
+
+找到权重公式里的 `eps`。看它是固定常数，还是与单元尺寸绑定。然后确认 $\beta$ 在哪个坐标系下计算。这两行同时决定了该代码在光滑解上的阶数和激波附近的过冲。验证算例有两个就够：扰动网格上正弦波一个周期、方波一个周期。如果阶数表里出现2.2左右的数字，先怀疑 $\varepsilon$，再怀疑多项式。

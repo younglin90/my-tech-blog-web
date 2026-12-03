@@ -1,0 +1,210 @@
+---
+title: "El ε puesto para no dividir entre cero convirtió un esquema de tercer orden en uno de segundo — reconstrucción CWENOZ en mallas no estructuradas"
+date: 2026-12-04
+description: "En una malla perturbada, CWENOZ con ε=1e-12 cae a orden 2.26 en una onda seno, y con ε=h² conserva el tercer orden pero deja un sobrepico de 2% en una onda cuadrada."
+tags: ["CWENO", "WENO", "Unstructured-Grid", "Shock-Capturing", "High-Order"]
+locale: es
+slug: 2026-12-04-cweno-unstructured-epsilon-order
+takeaway: "El ε de CWENOZ no es un seguro sino un piso de suavidad. Con 1e-12 las soluciones suaves bajan a segundo orden; con h² se conserva el tercer orden, pero junto a los saltos aparece un sobrepico de 2%."
+draft: false
+---
+import { CwenoStencilWeightsLab } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoStencilWeightsLab'
+import { CwenoSquareWaveRace } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoSquareWaveRace'
+
+## El número que evita dividir entre cero decide el orden
+
+Toda fórmula de pesos WENO lleva un pequeño $\varepsilon$ en el denominador. La mayoría de los códigos escriben `1e-12` o `1e-6` y no vuelven a mirarlo. Parece una simple protección contra la división entre cero. Sin embargo, ese único número cambia el orden de precisión. Al advectar una onda seno una vuelta completa sobre una malla perturbada, $\varepsilon=10^{-12}$ dio orden 2.26 y $\varepsilon=h^2$ dio 2.99. Con una onda cuadrada el resultado se invierte. Este artículo construye desde cero la reconstrucción CWENOZ (WENO-Z central) para mallas no estructuradas y muestra con números qué gana y qué cuesta $\varepsilon$.
+
+CWENO (central WENO) mezcla polinomios candidatos. Uno es una cuadrática grande ajustada a cinco celdas vecinas. Los otros dos son rectas, cada una ajustada a un solo vecino, a la izquierda o a la derecha. En zonas suaves gana la cuadrática. Cuando aparece un salto, el peso pasa a la recta que lo evita. Cada celda tiene un ancho distinto, así que no hay una fórmula cerrada para los coeficientes. Cada celda resuelve su propio problema pequeño de mínimos cuadrados.
+
+En la simulación siguiente se puede manipular directamente. Un salto recorre un esténcil de cinco celdas con anchos perturbados.
+
+<CwenoStencilWeightsLab />
+
+Conviene observar cómo la cuadrática morada $P_c$ oscila con fuerza cuando el salto entra en la celda $i\pm1$, y cómo $w_0$ cae a cero. Al cambiar Data a smooth sine y alternar epsilon entre 1e-12 y h², aun con una onda suave solo la opción 1e-12 muestra instantes en que $w_0$ se aleja mucho de 0.5. Ahí se pierde el orden.
+
+## P1. ¿Cómo se construye el polinomio si cada celda tiene un ancho distinto?
+
+El polinomio de reconstrucción en la celda $i$ se escribe en la coordenada local $\xi=(x-x_i)/h_i$. Hay dos tipos de condiciones. Primero, el promedio de la propia celda debe cumplirse exactamente; eso hace al esquema conservativo. Segundo, los promedios vecinos se ajustan "lo mejor posible". Hay más vecinos que incógnitas, así que se trata de mínimos cuadrados.
+
+Con un multiplicador de Lagrange $\lambda$ (un coeficiente que incorpora la restricción a la función objetivo), el problema restringido queda así:
+
+$$
+J(a,\lambda)=\sum_{j\in S_i}\Big(\overline{p}^{\,j}-\bar u_j\Big)^2+\lambda\Big(\overline{p}^{\,i}-\bar u_i\Big),\qquad p(\xi)=a_0+\sum_{k\ge1}a_k\,\xi^k
+$$
+
+$\overline{p}^{\,j}$ es el promedio del polinomio en la celda $j$, $S_i$ el conjunto de vecinos y $\bar u_j$ el promedio de celda. Al derivar respecto de $a_k$ y $\lambda$ e igualar a cero se obtienen las condiciones de Euler–Lagrange. Reunidas en forma matricial forman un sistema KKT (las ecuaciones de primer orden de la optimización con restricciones). Eliminar $\lambda$ y $a_0$ lo simplifica mucho. Si a cada función base se le resta de antemano su promedio en la propia celda, la restricción se cumple sola.
+
+$$
+p_i(\xi)=\bar u_i+\sum_{k=1}^{2}a_k\big(\xi^k-\overline{\xi^k}^{\,i}\big),\qquad A^{\!\top}\!A\,a=A^{\!\top}(\bar u_{S}-\bar u_i)
+$$
+
+$A_{jk}=\overline{\xi^k}^{\,j}-\overline{\xi^k}^{\,i}$ es el promedio de la base en el vecino $j$ menos el de la propia celda. En 1D, $\overline{\xi}^{\,i}=0$ y $\overline{\xi^2}^{\,i}=1/12$. $A$ depende solo de la malla. Basta precalcular $(A^\top A)^{-1}A^\top$ una vez por celda, y durante el avance en el tiempo cada juego de coeficientes cuesta un solo producto matriz–vector.
+
+Esto se parece al polinomio interno de la [entrada sobre DG](/es/posts/2026-04-20-discontinuous-galerkin-method-cfd/). La diferencia está en el origen de los coeficientes. DG los avanza directamente como incógnitas. WENO los vuelve a extraer de los promedios vecinos en cada paso.
+
+## P2. ¿Por qué se puede precalcular el indicador de oscilación?
+
+La medida de cuán suave es un candidato es el indicador de suavidad $\beta$. Integra sobre la celda el cuadrado de las derivadas del polinomio.
+
+$$
+\beta=\sum_{l=1}^{r}\int_{\Omega_i}h_i^{2l-1}\Big(\frac{\partial^l p}{\partial x^l}\Big)^2dx=\sum_{k,q}a_k\,a_q\,\mathrm{OI}_{kq},\qquad \mathrm{OI}_{kq}=\sum_{l=1}^{r}\int_{-1/2}^{1/2}\frac{d^l\phi_k}{d\xi^l}\frac{d^l\phi_q}{d\xi^l}\,d\xi
+$$
+
+$r$ es el grado del polinomio y $\phi_k=\xi^k-\overline{\xi^k}^{\,i}$ la base. La clave es la segunda igualdad. $\beta$ es una forma cuadrática en los coeficientes $a$, y su matriz $\mathrm{OI}$ (oscillation indicator, matriz indicadora de oscilación) depende solo de la base y de la forma de la celda. No tiene nada que ver con la solución. En una malla no estructurada esa integral cambia de celda en celda y parece cara, pero se calcula una sola vez en el preprocesamiento.
+
+Para una cuadrática en 1D resulta $\mathrm{OI}=\mathrm{diag}(1,\,13/3)$. Un candidato lineal es aún más simple: $\beta=b^2$. El término constante desaparece al derivar, así que la restricción de conservación del promedio no afecta a $\beta$.
+
+## P3. ¿Cómo mezcla CWENOZ los candidatos?
+
+El WENO clásico combina polinomios de esténciles pequeños para "reproducir" uno grande. Por eso los pesos lineales dependen de la posición y en mallas no estructuradas pueden volverse negativos. CWENO invierte el orden. Resta los candidatos pequeños del polinomio grande $P_c$ para definir $P_{\mathrm{opt}}$.
+
+$$
+P_{\mathrm{opt}}=\frac{1}{d_0}\Big(P_c-d_L P_L-d_R P_R\Big),\qquad d_0=\tfrac12,\ d_L=d_R=\tfrac14
+$$
+
+Los $d_k$ pueden ser cualesquiera números positivos. No dependen de la posición, así que por mala que sea la celda nunca aparecen pesos negativos. Por eso se prefiere CWENO en mallas no estructuradas. Los pesos no lineales toman la forma WENO-Z.
+
+$$
+\alpha_k=d_k\Big(1+\frac{\tau}{\beta_k+\varepsilon}\Big),\qquad \omega_k=\frac{\alpha_k}{\sum_m\alpha_m},\qquad \tau=\tfrac12\big(|\beta_0-\beta_L|+|\beta_0-\beta_R|\big)
+$$
+
+$\tau$ mide cuánto difieren los candidatos en suavidad. Si todos los $\beta$ son parecidos, $\tau/\beta$ es pequeño, $\omega_k\to d_k$ y se recupera $P_c$ tal cual. Si un solo candidato contiene un salto, solo su $\beta$ crece y pierde peso. La reconstrucción final es $\omega_0P_{\mathrm{opt}}+\omega_LP_L+\omega_RP_R$. Los tres candidatos tienen promedio de celda $\bar u_i$, así que la mezcla mantiene la conservación.
+
+## P4. ¿Qué orden se obtiene en la práctica?
+
+Se construye una malla periódica 1D con anchos de celda perturbados al azar en $\pm25\%$. Es una versión 1D de una malla no estructurada. Se advecta $u_t+u_x=0$ durante un período con flujo upwind y SSP-RK3 (Runge–Kutta de tres etapas que preserva estabilidad fuerte). Se comparan tres opciones: la cuadrática de mínimos cuadrados sin limitar (LSQ), CWENOZ con $\varepsilon=10^{-12}$ y CWENOZ con $\varepsilon=h_i^2$.
+
+```python
+import numpy as np
+
+def make_grid(n, r, seed=1):
+    # malla periódica 1D con anchos de celda perturbados al azar (versión 1D de una malla no estructurada)
+    rng = np.random.default_rng(seed)
+    h = 1.0 + r * (rng.random(n) - 0.5)
+    h /= h.sum()
+    xf = np.concatenate([[0.0], np.cumsum(h)])
+    return h, 0.5 * (xf[:-1] + xf[1:])
+
+def xi_moments(h, xc, i, off, kmax):
+    # promedio de ξ^k en una celda vecina, en la coordenada local ξ=(x-x_i)/h_i de la celda i, k=1..kmax
+    n = len(h); j = (i + off) % n
+    wrap = (i + off) // n                     # ±1 al cruzar la frontera periódica
+    d = xc[j] + wrap - xc[i]
+    a = (d - h[j] / 2) / h[i]; b = (d + h[j] / 2) / h[i]
+    return np.array([(b**(k + 1) - a**(k + 1)) / ((k + 1) * (b - a)) for k in range(1, kmax + 1)])
+
+def build_lsq(h, xc):
+    # mínimos cuadrados restringidos que conservan exactamente el promedio de la celda (multiplicador de Lagrange eliminado)
+    # p(ξ) = u_i + a1·ξ + a2·(ξ² - 1/12),  ajuste por mínimos cuadrados a 4 promedios vecinos
+    n = len(h); m = np.array([0.0, 1.0 / 12.0])
+    G = np.zeros((n, 2, 4)); BL = np.zeros(n); BR = np.zeros(n)
+    for i in range(n):
+        A = np.array([xi_moments(h, xc, i, o, 2) - m for o in (-2, -1, 1, 2)])
+        G[i] = np.linalg.solve(A.T @ A, A.T)          # precalculado: a = G·(u_nb - u_i)
+        BL[i] = 1.0 / xi_moments(h, xc, i, -1, 1)[0]  # candidato lineal: pasa exactamente por el vecino izquierdo
+        BR[i] = 1.0 / xi_moments(h, xc, i, +1, 1)[0]  # candidato lineal: pasa exactamente por el vecino derecho
+    return G, BL, BR
+
+def cweno_faces(u, ops, eps, h):
+    # valor en la cara derecha de cada celda (ξ=+1/2). eps=None da la cuadrática central sin limitar
+    G, BL, BR = ops
+    nb = np.stack([np.roll(u, 2), np.roll(u, 1), np.roll(u, -1), np.roll(u, -2)], 1) - u[:, None]
+    a = np.einsum('nij,nj->ni', G, nb)
+    x = 0.5; q2 = x * x - 1 / 12
+    if eps is None:
+        return u + a[:, 0] * x + a[:, 1] * q2
+    bl = BL * nb[:, 1]; br = BR * nb[:, 2]
+    d0, dl, dr = 0.5, 0.25, 0.25
+    o1 = (a[:, 0] - dl * bl - dr * br) / d0; o2 = a[:, 1] / d0   # P_opt = (P_c - dL P_L - dR P_R)/d0
+    b0 = o1**2 + (13 / 3) * o2**2                     # β = aᵀ·OI·a, OI = diag(1, 13/3)
+    b_l, b_r = bl**2, br**2
+    tau = 0.5 * (np.abs(b0 - b_l) + np.abs(b0 - b_r))
+    e = eps(h) if callable(eps) else eps
+    al0 = d0 * (1 + tau / (b0 + e)); all_ = dl * (1 + tau / (b_l + e)); alr = dr * (1 + tau / (b_r + e))
+    s = al0 + all_ + alr
+    return u + (al0 * (o1 * x + o2 * q2) + all_ * bl * x + alr * br * x) / s
+
+def march_rk3(u0, h, ops, eps, T=1.0, cfl=0.4):
+    # advección lineal u_t + u_x = 0, flujo upwind + SSP-RK3
+    def rhs(v):
+        f = cweno_faces(v, ops, eps, h)
+        return -(f - np.roll(f, 1)) / h
+    u = u0.copy(); t = 0.0; dt0 = cfl * h.min()
+    while t < T - 1e-14:
+        dt = min(dt0, T - t)
+        u1 = u + dt * rhs(u); u2 = 0.75 * u + 0.25 * (u1 + dt * rhs(u1))
+        u = u / 3 + 2 / 3 * (u2 + dt * rhs(u2)); t += dt
+    return u
+
+def cell_average(f, h, xc, q=8):
+    g, w = np.polynomial.legendre.leggauss(q)
+    return sum(wk * f(xc + 0.5 * h * gk) for gk, wk in zip(g, w)) / 2
+
+schemes = [("LSQ", None), ("eps=1e-12", 1e-12), ("eps=h^2", lambda h: h**2)]
+
+print("[smooth] sin(2πx), T=1, r=0.5   L1 error (order)")
+print("   N " + "".join(f"{s:>20s}" for s, _ in schemes))
+prev = None
+for n in (20, 40, 80, 160, 320):
+    h, xc = make_grid(n, 0.5); ops = build_lsq(h, xc)
+    u0 = cell_average(lambda x: np.sin(2 * np.pi * x), h, xc)
+    err = [np.sum(h * np.abs(march_rk3(u0, h, ops, e) - u0)) for _, e in schemes]
+    row = "".join(f"{e:12.3e} ({'  -- ' if prev is None else f'{np.log2(p / e):5.2f}'})" for e, p in zip(err, prev or err))
+    print(f"{n:4d} {row}"); prev = err
+
+print("\n[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1")
+h, xc = make_grid(100, 0.5); ops = build_lsq(h, xc)
+sq = lambda x: np.where((x > 0.2) & (x < 0.5), 1.0, 0.0) + np.exp(-300 * (x - 0.75)**2)
+u0 = cell_average(sq, h, xc)
+peak0 = u0[xc > 0.6].max()
+print(f"  initial TV={np.sum(np.abs(u0 - np.roll(u0, 1))):.3f}, gauss peak={peak0:.4f}")
+for name, e in schemes:
+    u = march_rk3(u0, h, ops, e)
+    tv = np.sum(np.abs(u - np.roll(u, 1)))
+    print(f"  {name:>10s}: max={u.max():.4f}  min={u.min():+.4f}  TV={tv:.3f}  gauss peak={u[xc > 0.6].max():.4f}")
+```
+
+```text
+[smooth] sin(2πx), T=1, r=0.5   L1 error (order)
+   N                  LSQ           eps=1e-12             eps=h^2
+  20    3.385e-02 (  -- )   5.752e-02 (  -- )   4.001e-02 (  -- )
+  40    4.451e-03 ( 2.93)   1.838e-02 ( 1.65)   4.664e-03 ( 3.10)
+  80    5.638e-04 ( 2.98)   4.476e-03 ( 2.04)   5.867e-04 ( 2.99)
+ 160    7.105e-05 ( 2.99)   9.948e-04 ( 2.17)   7.105e-05 ( 3.05)
+ 320    8.918e-06 ( 2.99)   2.082e-04 ( 2.26)   8.918e-06 ( 2.99)
+
+[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1
+  initial TV=3.994, gauss peak=0.9970
+         LSQ: max=1.0588  min=-0.0582  TV=4.219  gauss peak=0.8541
+   eps=1e-12: max=1.0000  min=-0.0000  TV=3.519  gauss peak=0.7665
+     eps=h^2: max=1.0203  min=-0.0312  TV=3.799  gauss peak=0.8040
+```
+
+El código anterior puede ejecutarse directamente en el navegador. Los tres esquemas recorren un período a la vez sobre la misma malla perturbada.
+
+<CwenoSquareWaveRace />
+
+Con los valores por defecto (N=100, r=0.5), al llegar al final el máximo es ≈ 1.059 / 1.000 / 1.020, como en el bloque de salida. La malla usa otra secuencia aleatoria, así que la cuarta cifra cambia un poco. Vale la pena subir N a 200 para ver si el sobrepico de $\varepsilon=h^2$ se reduce, o subir el CFL y mirar la curva de variación total de LSQ.
+
+## P5. Entonces, ¿qué valor debe tener ε?
+
+Hay tres números que leer en la tabla.
+
+**2.26.** Es el orden de $\varepsilon=10^{-12}$ en la onda seno. El polinomio es cuadrático y aun así el tercer orden no aparece. El culpable son los extremos. En la cresta de la onda $u'\approx0$, así que todos los $\beta$ bajan a $O(h^4)$. Pero $\tau$ es igual de pequeño. El cociente $\tau/\beta$ se queda en $O(1)$ y los pesos se alejan mucho de $d_k$. Ese es el temblor de $w_0$ que se ve en el modo smooth de la primera visualización. En esas pocas celdas la precisión cae a primer orden y el orden L1 global se arrastra hacia 2.
+
+**Las mismas cifras.** Con N=160 y 320, LSQ y $\varepsilon=h^2$ dan $7.105\times10^{-5}$ y $8.918\times10^{-6}$, idénticos en todas las cifras impresas. $\varepsilon=h^2$ tiene el mismo tamaño que $\beta$ en zonas suaves. Entonces $\tau/(\beta+\varepsilon)$ queda aplastado a $O(h^2)$ y los pesos se pegan a los lineales. CWENO está diseñado para recuperar $P_c$ exactamente con pesos lineales. El resultado no puede ser otro que el de LSQ.
+
+**1.0203.** Ese es el precio. Una discontinuidad se difumina sobre dos o tres celdas en pocos pasos. Entonces el $\beta$ del candidato que contiene el salto también baja a cerca de $10^{-2}$. El $\beta$ del lado plano es casi cero, pero el denominador lleva $\varepsilon=10^{-4}$. La razón entre ambos pesos no pasa de $\beta_{\text{jump}}/\varepsilon\sim10^2$. Se cuela cerca de 1% del $P_{\mathrm{opt}}$ oscilante, y eso se convierte en un sobrepico de 2%. Con $\varepsilon=10^{-12}$ la razón es $10^{10}$ y el sobrepico es cero.
+
+En resumen, $\varepsilon$ es un piso: "cualquier $\beta$ por debajo de esto cuenta como plano". Si el piso se ata a la escala de suavidad de la solución ($h^2$), se gana orden. Si se pega a cero, se gana monotonía. Los picos gaussianos 0.854 / 0.767 / 0.804 cuentan la misma historia. Eliminar el sobrepico fue lo que más recortó el pico. Otra vía hacia la baja disipación se trata en la [entrada sobre TENO](/es/posts/2026-04-25-teno-low-dissipation-shock-capturing/).
+
+## Lo que deja fuera esta versión 1D
+
+Las mallas no estructuradas reales son 2D o 3D. Una cuadrática tiene 5 incógnitas en 2D y 9 en 3D, y elegir vecinos se vuelve la mitad del problema. Las celdas sesgadas empeoran el condicionamiento de $A^\top A$, por lo que los códigos de producción usan factorización QR o escalado. Los esténciles candidatos direccionales son tantos como caras, no dos.
+
+$\varepsilon=h^2$ también tiene un problema de unidades. Aquí $\beta$ está normalizado en la coordenada $\xi$, lo que hace de $h^2$ un piso natural. En un código que calcula $\beta$ en coordenadas físicas, el mismo $h^2$ significa algo totalmente distinto. Si la amplitud de la solución no es 1, $\varepsilon$ también debe escalarse con ella. Por último, este experimento solo cubre advección lineal. En las ecuaciones de Euler, el sobrepico vuelve a cambiar según se reconstruya o no en variables características.
+
+## La constante que conviene buscar primero al heredar un código WENO no estructurado
+
+Hay que encontrar `eps` en la fórmula de pesos. Ver si es una constante fija o está ligada al tamaño de celda. Después, comprobar en qué sistema de coordenadas se calcula $\beta$. Esas dos líneas fijan a la vez el orden en soluciones suaves y el sobrepico cerca de los choques. Para verificar bastan dos casos: un período de onda seno y un período de onda cuadrada sobre una malla perturbada. Si la tabla de orden muestra valores cercanos a 2.2, conviene sospechar de $\varepsilon$ antes que del polinomio.

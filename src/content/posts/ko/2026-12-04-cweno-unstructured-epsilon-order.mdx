@@ -1,0 +1,210 @@
+---
+title: "0으로 나누지 않으려고 넣은 ε가 3차 기법을 2차로 만들었다 — 비정렬 격자 CWENOZ 재구성"
+date: 2026-12-04
+description: "비정렬 격자 CWENOZ에서 ε=1e-12는 차수를 2.26으로 떨어뜨리고, ε=h²는 3차를 지키는 대신 2% 넘침을 허용한다. 1D 흔든 격자로 재현했다."
+tags: ["CWENO", "WENO", "Unstructured-Grid", "Shock-Capturing", "High-Order"]
+locale: ko
+slug: 2026-12-04-cweno-unstructured-epsilon-order
+takeaway: "CWENOZ의 ε는 안전장치가 아니라 '평탄함의 바닥값'이다. 1e-12면 매끈한 해에서 2차로 떨어지고, h²면 3차를 지키지만 불연속 옆에서 2% 넘친다."
+draft: false
+---
+import { CwenoStencilWeightsLab } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoStencilWeightsLab'
+import { CwenoSquareWaveRace } from '@/components/post-viz/2026-12-04-cweno-unstructured-epsilon-order/CwenoSquareWaveRace'
+
+## 0으로 나누지 않으려고 넣은 숫자가 차수를 정한다
+
+WENO 가중치 식의 분모에는 작은 수 $\varepsilon$이 붙는다. 대부분의 코드는 `1e-12`나 `1e-6`을 적어 둔다. 0으로 나누기를 막는 장치처럼 보인다. 그런데 이 숫자 하나가 정확도 차수를 바꾼다. 흔든 격자에서 사인파를 한 바퀴 돌리면 $\varepsilon=10^{-12}$은 2.26차, $\varepsilon=h^2$은 2.99차가 나왔다. 대신 사각파에서는 순서가 뒤집힌다. 이 글은 비정렬 격자용 CWENOZ(중앙 WENO-Z) 재구성을 처음부터 세우고, 그 위에서 $\varepsilon$이 무엇을 사고파는지 숫자로 보여준다.
+
+CWENO(central WENO)는 후보 다항식들을 섞는다. 이웃 다섯 셀에 맞춘 큰 2차 다항식 하나, 왼쪽·오른쪽 이웃 하나씩에 맞춘 직선 두 개다. 매끈하면 큰 다항식을 쓰고, 점프가 있으면 그것을 피한 직선 쪽으로 무게가 옮겨간다. 셀 폭은 모두 다르다. 그래서 계수 공식이 없다. 셀마다 작은 최소제곱 문제를 푼다.
+
+아래 시뮬레이션에서 직접 조작해보자. 셀 폭이 흔들린 5셀 스텐실 위로 점프가 지나간다.
+
+<CwenoStencilWeightsLab />
+
+점프가 셀 $i\pm1$에 걸리는 순간 보라색 2차식 $P_c$가 크게 출렁이고, 가중치 $w_0$가 0으로 떨어지는 것을 보자. Data를 smooth sine으로 바꾸고 epsilon을 1e-12와 h² 사이에서 토글하면, 매끈한 파형인데도 1e-12 쪽에서만 $w_0$가 0.5에서 크게 벗어나는 순간이 보인다. 이것이 차수 손실의 정체다.
+
+## Q1. 셀 폭이 제각각이면 다항식은 어떻게 세우나
+
+셀 $i$ 안의 재구성 다항식을 국소 좌표 $\xi=(x-x_i)/h_i$로 쓴다. 조건은 두 종류다. 첫째, 자기 셀 평균은 정확히 지켜야 한다. 그래야 보존형이다. 둘째, 이웃 셀 평균은 "가능한 한" 맞춘다. 이웃이 미지수보다 많으니 최소제곱이다.
+
+이 제약 최소제곱을 라그랑주 승수(제약을 목적함수에 끼워 넣는 계수) $\lambda$로 쓰면 다음과 같다.
+
+$$
+J(a,\lambda)=\sum_{j\in S_i}\Big(\overline{p}^{\,j}-\bar u_j\Big)^2+\lambda\Big(\overline{p}^{\,i}-\bar u_i\Big),\qquad p(\xi)=a_0+\sum_{k\ge1}a_k\,\xi^k
+$$
+
+$\overline{p}^{\,j}$는 다항식의 셀 $j$ 평균, $S_i$는 이웃 집합, $\bar u_j$는 셀 평균값이다. $a_k$와 $\lambda$로 미분해 0으로 두면 오일러–라그랑주 조건이 나온다. 행렬로 모으면 KKT 계(제약 최적화의 1차 조건 연립식)가 된다. 여기서 $\lambda$와 $a_0$를 소거하면 훨씬 깔끔해진다. 기저에서 자기 셀 평균을 미리 빼 두면 제약이 저절로 만족된다.
+
+$$
+p_i(\xi)=\bar u_i+\sum_{k=1}^{2}a_k\big(\xi^k-\overline{\xi^k}^{\,i}\big),\qquad A^{\!\top}\!A\,a=A^{\!\top}(\bar u_{S}-\bar u_i)
+$$
+
+$A_{jk}=\overline{\xi^k}^{\,j}-\overline{\xi^k}^{\,i}$는 이웃 셀 $j$의 기저 평균에서 자기 셀 평균을 뺀 값이다. 1D에서는 $\overline{\xi}^{\,i}=0$, $\overline{\xi^2}^{\,i}=1/12$이다. $A$는 격자에만 의존한다. 그래서 $(A^\top A)^{-1}A^\top$를 셀마다 한 번 계산해 두면, 시간 전진 중에는 행렬–벡터 곱 하나로 계수가 나온다.
+
+이 방식은 [DG 글](/ko/posts/2026-04-20-discontinuous-galerkin-method-cfd/)의 셀 내부 다항식과 닮았다. 차이는 계수의 출처다. DG는 계수를 미지수로 직접 전진시키고, WENO는 매 스텝 이웃 평균에서 다시 뽑는다.
+
+## Q2. 진동 지시자는 왜 미리 계산할 수 있나
+
+어느 후보가 매끈한지 재는 척도가 매끄러움 지시자 $\beta$다. 다항식 도함수의 제곱을 셀 위에서 적분한다.
+
+$$
+\beta=\sum_{l=1}^{r}\int_{\Omega_i}h_i^{2l-1}\Big(\frac{\partial^l p}{\partial x^l}\Big)^2dx=\sum_{k,q}a_k\,a_q\,\mathrm{OI}_{kq},\qquad \mathrm{OI}_{kq}=\sum_{l=1}^{r}\int_{-1/2}^{1/2}\frac{d^l\phi_k}{d\xi^l}\frac{d^l\phi_q}{d\xi^l}\,d\xi
+$$
+
+$r$은 다항식 차수, $\phi_k=\xi^k-\overline{\xi^k}^{\,i}$는 기저다. 핵심은 둘째 등호다. $\beta$는 계수 $a$의 이차형식이고, 그 행렬 $\mathrm{OI}$(oscillation indicator, 진동 지시 행렬)는 기저와 셀 모양만으로 정해진다. 해와 무관하다. 비정렬 격자에서는 셀마다 이 적분이 달라서 비싸 보이지만, 전처리 단계에서 한 번이면 끝난다.
+
+1D 2차식에서 계산해 보면 $\mathrm{OI}=\mathrm{diag}(1,\,13/3)$이다. 직선 후보는 $\beta=b^2$로 더 단순하다. 상수항은 미분에서 사라지므로 평균 보존 조건은 $\beta$에 영향을 주지 않는다.
+
+## Q3. CWENOZ는 후보들을 어떻게 섞나
+
+고전 WENO는 작은 스텐실 다항식들을 섞어 큰 다항식을 "재현"한다. 그래서 선형 가중치가 위치마다 따로 정해지고, 비정렬 격자에서는 음수가 되기도 한다. CWENO는 순서를 뒤집는다. 큰 다항식 $P_c$에서 작은 후보들을 빼서 $P_{\mathrm{opt}}$를 만든다.
+
+$$
+P_{\mathrm{opt}}=\frac{1}{d_0}\Big(P_c-d_L P_L-d_R P_R\Big),\qquad d_0=\tfrac12,\ d_L=d_R=\tfrac14
+$$
+
+$d_k$는 아무 양수여도 된다. 위치와 무관하니 셀 모양이 아무리 나빠도 음수 가중치 문제가 없다. 이것이 비정렬 격자에서 CWENO가 선호되는 이유다. 비선형 가중치는 WENO-Z 형태로 준다.
+
+$$
+\alpha_k=d_k\Big(1+\frac{\tau}{\beta_k+\varepsilon}\Big),\qquad \omega_k=\frac{\alpha_k}{\sum_m\alpha_m},\qquad \tau=\tfrac12\big(|\beta_0-\beta_L|+|\beta_0-\beta_R|\big)
+$$
+
+$\tau$는 후보들 사이의 매끄러움 차이다. 모든 $\beta$가 비슷하면 $\tau/\beta$가 작아서 $\omega_k\to d_k$, 즉 $P_c$가 그대로 복원된다. 한 후보만 점프를 품으면 그 $\beta$만 커져서 무게를 잃는다. 최종 재구성은 $\omega_0P_{\mathrm{opt}}+\omega_LP_L+\omega_RP_R$이다. 세 후보 모두 셀 평균이 $\bar u_i$이므로 섞어도 보존성은 유지된다.
+
+## Q4. 실제로 몇 차가 나오나
+
+셀 폭을 $\pm25\%$ 무작위로 흔든 1D 주기 격자를 만든다. 비정렬 격자의 1D 축소판이다. 선형 이류 $u_t+u_x=0$을 풍상 플럭스와 SSP-RK3(강안정 보존 3단 룽게–쿠타)로 한 주기 돌린다. 세 가지를 비교한다. 제한 없는 최소제곱 2차식(LSQ), CWENOZ $\varepsilon=10^{-12}$, CWENOZ $\varepsilon=h_i^2$이다.
+
+```python
+import numpy as np
+
+def make_grid(n, r, seed=1):
+    # 셀 폭을 무작위로 흔든 1D 주기 격자 (비정렬 격자의 1D 축소판)
+    rng = np.random.default_rng(seed)
+    h = 1.0 + r * (rng.random(n) - 0.5)
+    h /= h.sum()
+    xf = np.concatenate([[0.0], np.cumsum(h)])
+    return h, 0.5 * (xf[:-1] + xf[1:])
+
+def xi_moments(h, xc, i, off, kmax):
+    # 셀 i의 국소좌표 ξ=(x-x_i)/h_i 로 본 이웃 셀의 ξ^k 평균, k=1..kmax
+    n = len(h); j = (i + off) % n
+    wrap = (i + off) // n                     # 주기 경계를 넘으면 ±1
+    d = xc[j] + wrap - xc[i]
+    a = (d - h[j] / 2) / h[i]; b = (d + h[j] / 2) / h[i]
+    return np.array([(b**(k + 1) - a**(k + 1)) / ((k + 1) * (b - a)) for k in range(1, kmax + 1)])
+
+def build_lsq(h, xc):
+    # 자기 셀 평균을 정확히 지키는 제약 최소제곱 (라그랑주 승수 소거형)
+    # p(ξ) = u_i + a1·ξ + a2·(ξ² - 1/12),  이웃 4개 평균에 최소제곱 맞춤
+    n = len(h); m = np.array([0.0, 1.0 / 12.0])
+    G = np.zeros((n, 2, 4)); BL = np.zeros(n); BR = np.zeros(n)
+    for i in range(n):
+        A = np.array([xi_moments(h, xc, i, o, 2) - m for o in (-2, -1, 1, 2)])
+        G[i] = np.linalg.solve(A.T @ A, A.T)          # 사전계산: a = G·(u_nb - u_i)
+        BL[i] = 1.0 / xi_moments(h, xc, i, -1, 1)[0]  # 1차 후보: 왼쪽 이웃을 정확히 통과
+        BR[i] = 1.0 / xi_moments(h, xc, i, +1, 1)[0]  # 1차 후보: 오른쪽 이웃을 정확히 통과
+    return G, BL, BR
+
+def cweno_faces(u, ops, eps, h):
+    # 각 셀의 오른쪽 면(ξ=+1/2) 값. eps=None 이면 제한 없는 중앙 2차 다항식
+    G, BL, BR = ops
+    nb = np.stack([np.roll(u, 2), np.roll(u, 1), np.roll(u, -1), np.roll(u, -2)], 1) - u[:, None]
+    a = np.einsum('nij,nj->ni', G, nb)
+    x = 0.5; q2 = x * x - 1 / 12
+    if eps is None:
+        return u + a[:, 0] * x + a[:, 1] * q2
+    bl = BL * nb[:, 1]; br = BR * nb[:, 2]
+    d0, dl, dr = 0.5, 0.25, 0.25
+    o1 = (a[:, 0] - dl * bl - dr * br) / d0; o2 = a[:, 1] / d0   # P_opt = (P_c - dL P_L - dR P_R)/d0
+    b0 = o1**2 + (13 / 3) * o2**2                     # β = aᵀ·OI·a, OI = diag(1, 13/3)
+    b_l, b_r = bl**2, br**2
+    tau = 0.5 * (np.abs(b0 - b_l) + np.abs(b0 - b_r))
+    e = eps(h) if callable(eps) else eps
+    al0 = d0 * (1 + tau / (b0 + e)); all_ = dl * (1 + tau / (b_l + e)); alr = dr * (1 + tau / (b_r + e))
+    s = al0 + all_ + alr
+    return u + (al0 * (o1 * x + o2 * q2) + all_ * bl * x + alr * br * x) / s
+
+def march_rk3(u0, h, ops, eps, T=1.0, cfl=0.4):
+    # 선형 이류 u_t + u_x = 0, 풍상 플럭스 + SSP-RK3
+    def rhs(v):
+        f = cweno_faces(v, ops, eps, h)
+        return -(f - np.roll(f, 1)) / h
+    u = u0.copy(); t = 0.0; dt0 = cfl * h.min()
+    while t < T - 1e-14:
+        dt = min(dt0, T - t)
+        u1 = u + dt * rhs(u); u2 = 0.75 * u + 0.25 * (u1 + dt * rhs(u1))
+        u = u / 3 + 2 / 3 * (u2 + dt * rhs(u2)); t += dt
+    return u
+
+def cell_average(f, h, xc, q=8):
+    g, w = np.polynomial.legendre.leggauss(q)
+    return sum(wk * f(xc + 0.5 * h * gk) for gk, wk in zip(g, w)) / 2
+
+schemes = [("LSQ", None), ("eps=1e-12", 1e-12), ("eps=h^2", lambda h: h**2)]
+
+print("[smooth] sin(2πx), T=1, r=0.5   L1 error (order)")
+print("   N " + "".join(f"{s:>20s}" for s, _ in schemes))
+prev = None
+for n in (20, 40, 80, 160, 320):
+    h, xc = make_grid(n, 0.5); ops = build_lsq(h, xc)
+    u0 = cell_average(lambda x: np.sin(2 * np.pi * x), h, xc)
+    err = [np.sum(h * np.abs(march_rk3(u0, h, ops, e) - u0)) for _, e in schemes]
+    row = "".join(f"{e:12.3e} ({'  -- ' if prev is None else f'{np.log2(p / e):5.2f}'})" for e, p in zip(err, prev or err))
+    print(f"{n:4d} {row}"); prev = err
+
+print("\n[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1")
+h, xc = make_grid(100, 0.5); ops = build_lsq(h, xc)
+sq = lambda x: np.where((x > 0.2) & (x < 0.5), 1.0, 0.0) + np.exp(-300 * (x - 0.75)**2)
+u0 = cell_average(sq, h, xc)
+peak0 = u0[xc > 0.6].max()
+print(f"  initial TV={np.sum(np.abs(u0 - np.roll(u0, 1))):.3f}, gauss peak={peak0:.4f}")
+for name, e in schemes:
+    u = march_rk3(u0, h, ops, e)
+    tv = np.sum(np.abs(u - np.roll(u, 1)))
+    print(f"  {name:>10s}: max={u.max():.4f}  min={u.min():+.4f}  TV={tv:.3f}  gauss peak={u[xc > 0.6].max():.4f}")
+```
+
+```text
+[smooth] sin(2πx), T=1, r=0.5   L1 error (order)
+   N                  LSQ           eps=1e-12             eps=h^2
+  20    3.385e-02 (  -- )   5.752e-02 (  -- )   4.001e-02 (  -- )
+  40    4.451e-03 ( 2.93)   1.838e-02 ( 1.65)   4.664e-03 ( 3.10)
+  80    5.638e-04 ( 2.98)   4.476e-03 ( 2.04)   5.867e-04 ( 2.99)
+ 160    7.105e-05 ( 2.99)   9.948e-04 ( 2.17)   7.105e-05 ( 3.05)
+ 320    8.918e-06 ( 2.99)   2.082e-04 ( 2.26)   8.918e-06 ( 2.99)
+
+[square] square(0.2<x<0.5) + gaussian, N=100, r=0.5, T=1
+  initial TV=3.994, gauss peak=0.9970
+         LSQ: max=1.0588  min=-0.0582  TV=4.219  gauss peak=0.8541
+   eps=1e-12: max=1.0000  min=-0.0000  TV=3.519  gauss peak=0.7665
+     eps=h^2: max=1.0203  min=-0.0312  TV=3.799  gauss peak=0.8040
+```
+
+위 코드를 브라우저에서 직접 돌려보자. 세 기법이 같은 흔든 격자 위에서 동시에 한 주기를 돈다.
+
+<CwenoSquareWaveRace />
+
+기본값(N=100, r=0.5)에서 끝까지 돌리면 max가 출력 블록처럼 약 1.059 / 1.000 / 1.020이 된다. 격자는 다른 난수로 흔들었으니 넷째 자리는 조금 다르다. N을 200으로 올리면 $\varepsilon=h^2$의 넘침이 줄어드는지, CFL을 올리면 LSQ의 TV 곡선이 어떻게 변하는지 시험해 보자.
+
+## Q5. 그럼 ε는 무엇으로 잡아야 하나
+
+표에서 세 숫자를 읽는다.
+
+**2.26.** $\varepsilon=10^{-12}$의 사인파 차수다. 3차 다항식을 쓰는데 3차가 안 나온다. 원인은 극값 근처다. 사인파의 꼭대기에서는 $u'\approx0$이라 모든 $\beta$가 $O(h^4)$로 작아진다. 그런데 $\tau$도 같은 크기다. 비율 $\tau/\beta$가 $O(1)$로 남으니 가중치가 $d_k$에서 크게 벗어난다. 첫 viz의 smooth 모드에서 본 $w_0$의 흔들림이 이것이다. 그 몇 셀에서 정확도가 1차로 떨어지고, 전체 L1 차수가 2 근처로 끌려간다.
+
+**같은 자릿수.** N=160과 320에서 LSQ와 $\varepsilon=h^2$의 오차가 $7.105\times10^{-5}$, $8.918\times10^{-6}$로 유효숫자까지 같다. $\varepsilon=h^2$는 매끈한 영역의 $\beta$와 같은 크기다. 그래서 $\tau/(\beta+\varepsilon)$이 $O(h^2)$로 눌리고, 가중치가 선형 가중치에 붙는다. CWENO는 선형 가중치일 때 $P_c$를 정확히 복원하도록 설계됐다. 결과가 LSQ와 같을 수밖에 없다.
+
+**1.0203.** 그 대가다. 불연속은 몇 스텝 만에 2~3셀로 번진다. 그러면 점프를 품은 후보의 $\beta$도 $10^{-2}$ 수준으로 작아진다. 평탄한 쪽 $\beta$는 거의 0이지만 분모에 $\varepsilon=10^{-4}$가 깔려 있다. 두 무게의 비가 $\beta_{\text{jump}}/\varepsilon\sim10^2$에 그친다. 진동하는 $P_{\mathrm{opt}}$가 1% 남짓 섞이고, 그것이 2% 넘침이 된다. $\varepsilon=10^{-12}$은 이 비가 $10^{10}$이라 넘침이 0이다.
+
+정리하면 $\varepsilon$은 "이보다 작은 $\beta$는 평탄한 것으로 본다"는 바닥값이다. 바닥을 해의 매끄러움 척도($h^2$)에 맞추면 차수를 얻고, 0에 붙이면 단조성을 얻는다. 가우스 정점 0.854 / 0.767 / 0.804도 같은 이야기다. 넘침을 없앤 대가로 정점이 가장 많이 깎였다. 저소산을 다른 방식으로 얻는 시도는 [TENO 글](/ko/posts/2026-04-25-teno-low-dissipation-shock-capturing/)에서 다뤘다.
+
+## 이 1D 축소판이 덜어낸 것
+
+실제 비정렬 격자는 2D·3D다. 2차 다항식의 미지수가 5개(2D)나 9개(3D)로 늘고, 이웃 선택이 문제의 절반이 된다. 셀이 한쪽으로 쏠리면 $A^\top A$의 조건수가 나빠진다. 그래서 실무 코드는 QR 분해나 스케일링을 쓴다. 방향별 후보 스텐실도 2개가 아니라 면 개수만큼 필요하다.
+
+$\varepsilon=h^2$에도 단위 문제가 있다. 여기서는 $\beta$를 $\xi$ 좌표로 정규화해서 $h^2$가 자연스러운 바닥이 됐다. $\beta$를 물리 좌표로 계산하는 코드라면 같은 $h^2$가 전혀 다른 의미가 된다. 해의 진폭이 1이 아닐 때도 $\varepsilon$을 진폭에 맞춰 스케일해야 한다. 마지막으로 이 실험은 선형 이류만 봤다. 오일러 방정식에서는 특성변수 분해를 할지에 따라 넘침의 양이 또 달라진다.
+
+## 비정렬 WENO 코드를 넘겨받으면 먼저 찾아볼 상수
+
+가중치 식의 `eps`를 찾는다. 그 값이 고정 상수인지, 셀 크기에 묶여 있는지 본다. 그다음 $\beta$가 어느 좌표계에서 계산되는지 확인한다. 이 두 줄이 그 코드의 매끈한 해 차수와 충격파 근처 넘침을 동시에 정한다. 검증 케이스로는 흔든 격자 위의 사인파 한 주기와 사각파 한 주기, 이 둘이면 충분하다. 차수 표에서 2.2 근처 숫자가 보이면 다항식보다 $\varepsilon$을 먼저 의심하자.
