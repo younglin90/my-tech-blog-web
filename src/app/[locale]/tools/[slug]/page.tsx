@@ -31,6 +31,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title,
     description,
+    // 계산기 단독 페이지는 본문이 짧아 색인하지 않는다. 허브(/tools)가 색인을 대신한다. sitemap.ts 참고.
+    robots: { index: false, follow: true },
     alternates: {
       canonical: url,
       languages: hreflangAlternates(`/tools/${canonicalSlug}`),

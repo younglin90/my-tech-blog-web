@@ -107,7 +107,7 @@ frontmatter 바로 아래 `import { X } from '@/components/post-viz/{DATE}-{slug
 Krylov/Multiphase/Turbulence/Combustion/Heat-Transfer/Compressible/Incompressible/OpenFOAM 등 우선.
 - **ASCII 영문 하이픈만.** 한글·공백 금지 (`논문리뷰` ✗ → `Paper-Review` ✓). 5 locale 동일.
 - **새 태그는 포스트당 최대 2개.** 나머지는 기존 태그를 재사용한다. 이 상한이 없으면
-  포스트 1개짜리 태그가 계속 쌓인다 — 그런 태그 페이지는 색인에서 제외된다
+  포스트 1개짜리 태그가 계속 쌓인다 — 포스트 5개 미만 태그 페이지는 색인에서 제외된다
   (`src/lib/tags.ts`의 `TAG_INDEX_MIN`). 기존 태그 목록은 `daily-context.mjs`가 출력한다.
 - 대소문자도 URL을 가른다. 기존 태그와 철자·대소문자를 정확히 맞출 것.
 

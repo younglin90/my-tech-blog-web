@@ -1,7 +1,6 @@
 import { allPosts } from 'contentlayer/generated'
 import type { MetadataRoute } from 'next'
 import { SITE_URL } from '@/lib/site'
-import { visibleCalculators } from '@/lib/calculators'
 import { listAllSeries } from '@/lib/series'
 import { TAG_INDEX_MIN } from '@/lib/tags'
 import type { Locale } from '@/lib/i18n'
@@ -32,7 +31,7 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
   }
   const posts = Array.from(bySlug.values())
   const slugs = posts.map((p) => p.slug)
-  // 태그별 문서 빈도. 포스트 1개짜리 태그는 본문이 없는 얇은 페이지라 색인 대상에서 뺀다
+  // 태그별 문서 빈도. 포스트가 TAG_INDEX_MIN개 미만인 태그는 목록뿐인 얇은 페이지라 색인 대상에서 뺀다
   // (394개 중 306개가 여기 해당). tags/[tag]/page.tsx의 noindex 임계값과 반드시 같아야 한다.
   const tagDf = new Map<string, number>()
   for (const tg of posts.flatMap((p) => p.tags ?? [])) tagDf.set(tg, (tagDf.get(tg) ?? 0) + 1)
@@ -112,16 +111,9 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
     alternates: { languages: alternateLanguages('/tools') },
   })
 
-  // 각 계산기 도구 (9개) — 빌드 시 정적 생성됨
-  for (const tool of visibleCalculators()) {
-    const toolPath = `/tools/${tool.slug}`
-    entries.push({
-      url: u(toolPath),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-      alternates: { languages: alternateLanguages(toolPath) },
-    })
-  }
+  // 개별 계산기(/tools/{slug})는 sitemap에 넣지 않는다. 91개 모두 공식 + 입력칸 위주의
+  // 300단어 안팎 페이지라(×5 locale = 455 URL) AdSense "가치가 별로 없는 콘텐츠" 반려의
+  // 주요 원인이었다. 페이지는 서빙하고 noindex,follow만 붙인다 (tools/[slug]/page.tsx).
 
   // 시리즈 인덱스 페이지 (locale별 계산)
   // lastmod는 그 시리즈에 속한 가장 최근 글의 날짜 — 시리즈에 편이 추가되면 같이 움직인다.
