@@ -1,0 +1,208 @@
+---
+title: "セル番号を混ぜただけでキャッシュミスが17倍 — 面ループのメモリ順序とヒルベルト曲線"
+date: 2026-12-07
+description: "同じボクセルメッシュでもセル番号の付け方だけで面ループのキャッシュミスが17倍変わります。行優先・モートン・ヒルベルト順をLRUシミュレーションで比較します。"
+tags: ["Cache-Locality", "Space-Filling-Curve", "Unstructured-Grid", "Algorithms", "FVM"]
+locale: ja
+slug: 2026-12-07-cell-ordering-cache-misses
+takeaway: "行優先の番号は2行がキャッシュに収まる間だけ完璧で、それを超えるとミスはちょうど2倍になります。ヒルベルト番号は格子幅によらず理想値の1.3倍以内に収まります。"
+draft: false
+---
+import { MemoryOrderCurveLab } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/MemoryOrderCurveLab'
+import { FaceLoopCacheRace } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/FaceLoopCacheRace'
+
+## 同じメッシュ、同じループ、違う速度
+
+LBMコードのクラス構成をまとめたメモに、こんな一行があります。「Pointのメモリ配列順序: internal, boundary, processor」。Faceにも同じ文が付いています。一見すると細かい規約です。しかしこの一行がソルバーの速度を数倍左右します。
+
+この記事では、セル番号の付け方ひとつで面ループ(face loop)のキャッシュミスがどれだけ変わるかを測ります。128×128のボクセルメッシュで番号だけを変え、LRUキャッシュを模擬します。ランダム番号は理想値の17倍です。行優先の番号は格子が広くなると突然2倍に跳ねます。ヒルベルト曲線にはその崖がありません。最後に internal → boundary → processor の順序がなぜ必要かも整理します。
+
+## 面ループはメモリをどう飛び回るか
+
+有限体積コードのフラックス計算は面を一つずつ回ります。面ごとに owner セルと neighbour セル(面の両側の2セル)の値を読みます。ループ順は面番号に従います。しかし読むセルのアドレスはセル番号が決めます。
+
+CPUはメモリを64バイト単位のキャッシュライン(cache line、一度に取ってくるメモリの塊)で読みます。セルあたり double 1個なら、1ラインに8セル入ります。隣のセルが最近読んだライン内にあればタダです。遠ければ主メモリまで往復します。その往復は足し算数百回分です。
+
+問うべきことは一つです。空間で隣り合う2セルは、メモリでも近いか。下のシミュレーションで実際に操作してみましょう。
+
+<MemoryOrderCurveLab />
+
+黄色のカーソルがメモリ順にセルをなぞります。青いマスは最近通ったセル、つまりキャッシュに残っていそうなセルです。番号方式を random にすると、隣接リンクがほぼすべて赤になります。hilbert では window を小さくしても緑の割合があまり落ちない点に注目してください。
+
+## 番号はタダではない: 間隔と再利用距離
+
+面の owner と neighbour の番号差を間隔(gap)と呼びます。行列で見ればバンド幅(bandwidth、対角から最も遠い非ゼロ要素までの距離)です。行優先の番号では、上下の隣との間隔はちょうど1行の長さ $N$ です。
+
+間隔だけでは足りません。キャッシュが見るのは再利用距離(reuse distance)です。あるラインを再び使うまでに、他のラインをいくつ触ったかを数えます。その数がキャッシュ容量より小さければヒットです。
+
+行優先の番号では、この距離がほぼ一定です。あるセルを owner として読んでから、下の行の隣として再び読むまでに約2行が過ぎます。2行がキャッシュに収まればミスは最小です。収まらなければ全ラインを2回読みます。中間はありません。
+
+$$\text{miss/face}_{\min} = \frac{N_c}{L\,N_f}$$
+
+$N_c$ はセル数、$N_f$ は面数、$L$ はラインあたりのセル数です。全ラインをちょうど1回ずつ取ってくる場合で、強制ミス(compulsory miss)と呼びます。
+
+## 空間充填曲線: モートンとヒルベルト
+
+解決策は、番号そのものに2次元の近さを埋め込むことです。空間充填曲線(space-filling curve、平面のすべてのマスを一度ずつ通る連続曲線)がその道具です。
+
+モートン(Z-order)番号は座標のビットを交互に差し込んで作ります。
+
+$$k = \sum_{b} \left(2\,i_b + j_b\right) 4^{b}$$
+
+$i_b, j_b$ は行・列インデックスの $b$ 番目のビットです。結果として $2^b \times 2^b$ のブロックは常に連続番号になります。オクトリーメッシュが自然にこの順序を使う理由です。欠点はブロック境界でZ字が大きくジャンプすることです。
+
+ヒルベルト曲線はブロックごとに向きを回して、そのジャンプを消します。曲線上で連続する2マスは常に空間でも隣同士です。その代わりキーの計算が少し複雑です。どちらの曲線も特定の長さ $N$ に縛られません。どんなサイズのキャッシュでも、それに合うブロックが曲線内にすでにあります。この性質をキャッシュ・オブリビアス(cache-oblivious)と呼びます。
+
+## コード: 128×128ボクセルメッシュでLRUキャッシュを模擬する
+
+正方形の箱から円形の障害物を抜いたボクセルメッシュを作ります。LBMコードがSTLをボクセル化した後に得る形と同じです。番号を4通りに付けます。面はOpenFOAMと同様に owner 順に並べます。面ループが読むセルをLRU(最も長く使われていないラインから捨てる)キャッシュに流し、ミスを数えます。
+
+```python
+import numpy as np
+from collections import OrderedDict
+
+LINE = 8                    # cells per 64-byte cache line (1 double each)
+rng = np.random.default_rng(7)
+
+def voxel_cells(N):
+    # fluid voxels: square box minus a circular obstacle (LBM-style voxel mesh)
+    I, J = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    fluid = (I - N/2)**2 + (J - N/2)**2 > (N/5)**2
+    return np.argwhere(fluid)               # (i, j) of each fluid cell
+
+def morton_key(i, j):
+    k = 0
+    for b in range(16):
+        k |= ((int(i) >> b) & 1) << (2*b + 1) | ((int(j) >> b) & 1) << (2*b)
+    return k
+
+def hilbert_key(i, j, n):
+    x, y, d, s = int(i), int(j), 0, n // 2
+    while s > 0:
+        rx = 1 if x & s else 0
+        ry = 1 if y & s else 0
+        d += s * s * ((3 * rx) ^ ry)
+        if ry == 0:
+            if rx == 1:
+                x, y = n - 1 - x, n - 1 - y
+            x, y = y, x
+        s //= 2
+    return d
+
+def number_cells(cells, N, kind):
+    if kind == "random":
+        keys = rng.permutation(len(cells))
+    elif kind == "row-major":
+        keys = cells[:, 0] * N + cells[:, 1]
+    elif kind == "morton":
+        keys = [morton_key(i, j) for i, j in cells]
+    else:
+        keys = [hilbert_key(i, j, N) for i, j in cells]
+    order = np.argsort(keys, kind="stable")
+    idx = -np.ones((N, N), int)
+    idx[cells[order, 0], cells[order, 1]] = np.arange(len(cells))
+    return idx
+
+def face_list(idx):
+    N = idx.shape[0]
+    f = []
+    for di, dj in ((1, 0), (0, 1)):
+        a = idx[:N-di, :N-dj]; b = idx[di:, dj:]
+        m = (a >= 0) & (b >= 0)
+        o = np.minimum(a[m], b[m]); n = np.maximum(a[m], b[m])
+        f.append(np.stack([o, n], 1))
+    f = np.concatenate(f)
+    return f[np.lexsort((f[:, 1], f[:, 0]))]  # owner-sorted, like OpenFOAM
+
+def lru_misses(faces, n_lines):
+    cache, miss = OrderedDict(), 0
+    for o, n in faces:
+        for c in (o, n):
+            line = c // LINE
+            if line in cache:
+                cache.move_to_end(line)
+            else:
+                miss += 1
+                cache[line] = None
+                if len(cache) > n_lines:
+                    cache.popitem(last=False)
+    return miss
+
+N = 128
+cells = voxel_cells(N)
+print(f"fluid cells = {len(cells)}, grid = {N}x{N}, line = {LINE} cells")
+sizes = (8, 32, 128)
+print(f"{'ordering':>10} {'mean|gap|':>10} {'max|gap|':>9}" + "".join(f"  miss/face@{s:<3}" for s in sizes))
+for kind in ("random", "row-major", "morton", "hilbert"):
+    fc = face_list(number_cells(cells, N, kind))
+    gap = fc[:, 1] - fc[:, 0]
+    row = f"{kind:>10} {gap.mean():10.1f} {gap.max():9d}"
+    for s in sizes:
+        row += f"  {lru_misses(fc, s) / len(fc):13.3f}"
+    print(row)
+print(f"faces = {len(fc)}, compulsory miss/face = {len(cells)/LINE/len(fc):.3f}")
+
+print("\ncache = 32 lines (256 cells), widen the grid:")
+print(f"{'N':>5} {'row-major':>10} {'hilbert':>8}   (miss/face ÷ compulsory)")
+for N in (64, 128, 256, 512):
+    cells = voxel_cells(N)
+    ideal = len(cells) / LINE
+    r = [lru_misses(face_list(number_cells(cells, N, k)), 32) / ideal
+         for k in ("row-major", "hilbert")]
+    print(f"{N:5d} {r[0]:10.2f} {r[1]:8.2f}")
+```
+
+```text
+fluid cells = 14323, grid = 128x128, line = 8 cells
+  ordering  mean|gap|  max|gap|  miss/face@8    miss/face@32   miss/face@128
+    random     4787.9     14231          1.054          1.029          0.933
+ row-major       58.4       128          0.126          0.063          0.063
+    morton       50.0      4626          0.112          0.083          0.069
+   hilbert       59.0     11592          0.099          0.077          0.067
+faces = 28288, compulsory miss/face = 0.063
+
+cache = 32 lines (256 cells), widen the grid:
+    N  row-major  hilbert   (miss/face ÷ compulsory)
+   64       1.00     1.14
+  128       1.00     1.22
+  256       2.00     1.26
+  512       2.00     1.29
+```
+
+上のコードをブラウザで直接動かしてみましょう。
+
+<FaceLoopCacheRace />
+
+既定値(N=128、キャッシュ8ライン)では、左の行優先が0.126、右のヒルベルトが0.099に収束します。cache lines を32に上げると行優先が0.063に下がって勝ちます。その状態で grid N を256にすると、行優先だけが再び0.126に跳ねます。
+
+## 表の読み方: 1.054、0.126、そして2.00
+
+**1.054。** ランダム番号は面あたりのミスが1を超えます。強制ミス0.063の17倍です。2セルのうち1つは毎回主メモリから来ます。キャッシュを128ラインに増やしても0.933止まりです。メッシュ生成器がセルをハッシュ順に吐き出すと、実際にこうなります。
+
+**0.126。** キャッシュ8ラインは64セルです。128セルの1行すら入りません。行優先の番号は全ラインを2回読みます。理想値のちょうど2倍です。同じキャッシュでモートンは0.112、ヒルベルトは0.099です。
+
+**2.00。** 2つ目の表が核心です。キャッシュを32ライン(256セル)に固定し、格子だけを広げました。行優先は $N=128$ まで1.00です。完璧です。$N=256$ から2.00へ階段状に跳ねます。2行512セルがキャッシュを超える瞬間です。ヒルベルトは1.14から1.29へゆっくり上がるだけです。
+
+キャッシュが十分なら行優先が最善です。表の32・128ライン列で、行優先が0.063と最も低い値です。空間充填曲線の価値は平均性能ではありません。崖がないことです。3次元では1行ではなく1平面 $N^2$ がキャッシュに収まる必要があります。$256^2$ セルに D3Q19 分布関数なら10 MBです。L2はとうに超えています。
+
+## internal → boundary → processor 順序の役割
+
+メモのあの一行に戻ります。面を内部面、境界面、プロセッサ境界面の順に格納すると、3つの利点が生まれます。
+
+第一に、ループが分岐なしで分割されます。`for f in range(n_internal)` は owner と neighbour が両方ある面だけを回ります。境界条件のif文が内側ループから消えます。第二に、境界パッチが連続区間になります。パッチごとのループは開始・終了オフセットの2つで済みます。第三に、プロセッサ面が末尾にまとまります。halo交換を開始しておいて内部面を計算すれば、通信と計算が重なります。
+
+この順序は空間充填曲線と衝突しません。各区間の中でセルをヒルベルト順に番号付けすればよいのです。2つの並べ替えは別の層の問題です。
+
+## このおもちゃが省いたもの
+
+キャッシュは1段、フルアソシアティブ、純粋なLRUと仮定しました。実際のCPUにはL1・L2・L3があり、セットアソシアティブで、ハードウェアプリフェッチャがあります。プリフェッチャは行優先の一定ストライドをよく捉えます。そのため実測では、行優先はこの表ほど悪くは出ません。
+
+セルあたりのデータも double 1個にしました。D2Q9 LBMならセルあたり9個です。配列配置(AoSかSoAか)でラインあたりのセル数が変わります。それでも順序の効果は同じ方向です。再利用距離がキャッシュを超えるかという問題はそのまま残ります。2Dメッシュの別の位相の問題は[BVH refitの記事](/ja/posts/2026-12-01-bvh-refit-rebuild-taylor-green/)で、格子依存性は[点粒子カーネルの記事](/ja/posts/2026-11-26-point-particle-source-kernel/)で扱いました。
+
+## 新しいメッシュクラスに renumber() を入れる前に
+
+- メッシュファイルが与えたセル順をそのまま使っていませんか。生成器によっては事実上ランダムです。
+- 最も長い方向の1行(3Dなら1平面)のサイズはL2に収まりますか。収まるなら行優先で十分です。
+- オクトリーやAMRを使っていますか。それならモートン順はすでにタダで手元にあります。
+- 面配列は internal → boundary → processor の順に区切られていますか。内側ループに境界のif文が残っていませんか。
+- 番号付け直しの後、面ループの時間を実際に測りましたか。この記事の数字はモデルにすぎません。

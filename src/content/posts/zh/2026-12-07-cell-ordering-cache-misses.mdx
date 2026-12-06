@@ -1,0 +1,208 @@
+---
+title: "只打乱单元编号，缓存未命中就多了17倍 — 面循环的内存顺序与希尔伯特曲线"
+date: 2026-12-07
+description: "同一个体素网格，仅改变单元编号方式，面循环的缓存未命中就相差17倍。用LRU模拟比较行优先、Morton和希尔伯特排序。"
+tags: ["Cache-Locality", "Space-Filling-Curve", "Unstructured-Grid", "Algorithms", "FVM"]
+locale: zh
+slug: 2026-12-07-cell-ordering-cache-misses
+takeaway: "行优先编号只在两行能放进缓存时才完美，超过之后未命中恰好翻倍。希尔伯特编号无论网格多宽，都保持在理想值的1.3倍以内。"
+draft: false
+---
+import { MemoryOrderCurveLab } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/MemoryOrderCurveLab'
+import { FaceLoopCacheRace } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/FaceLoopCacheRace'
+
+## 同样的网格，同样的循环，不同的速度
+
+整理一个LBM代码类结构的笔记里有这样一行：“Point内存排列顺序：internal、boundary、processor。”Face下面也写着同一句话。乍看只是个小规定。可正是这一行，能让求解器速度相差好几倍。
+
+本文测量仅凭单元编号方式，面循环（face loop）的缓存未命中会差多少。在128×128的体素网格上只改编号，模拟一个LRU缓存。随机编号是理想值的17倍。行优先编号在网格变宽时突然翻倍。希尔伯特曲线没有这个断崖。最后再说明 internal → boundary → processor 顺序为什么必要。
+
+## 面循环如何在内存中跳跃
+
+有限体积代码的通量计算逐个遍历面。每个面读取 owner 单元和 neighbour 单元（面两侧的两个单元）的值。循环顺序跟随面编号。但读取的单元地址由单元编号决定。
+
+CPU以64字节的缓存行（cache line，一次取回的内存块）为单位读内存。每个单元一个 double 时，一行装8个单元。邻居若在最近读过的行里，就是免费的。离得远，就要去主存跑一趟。这一趟相当于几百次加法。
+
+所以只需问一个问题：空间上相邻的两个单元，在内存里也靠近吗？在下面的模拟中亲手试一试。
+
+<MemoryOrderCurveLab />
+
+黄色光标按内存顺序扫过单元。蓝色格子是最近经过的单元，也就是很可能还在缓存里的单元。把编号方式换成 random，几乎所有邻居连线都变红。注意在 hilbert 下，即使缩小 window，绿色比例也降得不多。
+
+## 编号不是免费的：间隔与重用距离
+
+把一个面的 owner 和 neighbour 的编号差称为间隔（gap）。从矩阵角度看，这就是带宽（bandwidth，对角线到最远非零元的距离）。行优先编号下，上下邻居的间隔正好是一行的长度 $N$。
+
+只看间隔还不够。缓存关心的是重用距离（reuse distance）：再次使用某一行之前，碰过多少条其他行。这个数小于缓存容量，就命中。
+
+行优先编号的重用距离几乎恒定。一个单元作为 owner 被读之后，要再过大约两行，才会作为下一行的邻居被再次读取。两行放得进缓存，未命中最少。放不进，每一行都要读两次。没有中间状态。
+
+$$\text{miss/face}_{\min} = \frac{N_c}{L\,N_f}$$
+
+$N_c$ 是单元数，$N_f$ 是面数，$L$ 是每行单元数。这是每一行恰好只取一次的情形，称为强制未命中（compulsory miss）。
+
+## 空间填充曲线：Morton与希尔伯特
+
+解决办法是把二维的邻近性直接写进编号。空间填充曲线（space-filling curve，恰好经过平面每个格子一次的连续曲线）就是这个工具。
+
+Morton（Z-order）编号由坐标位交错拼成。
+
+$$k = \sum_{b} \left(2\,i_b + j_b\right) 4^{b}$$
+
+$i_b, j_b$ 是行、列索引的第 $b$ 位。结果是每个 $2^b \times 2^b$ 块总拥有连续编号。八叉树网格天然使用这个顺序，原因就在这里。缺点是在块边界处 Z 字形会大幅跳跃。
+
+希尔伯特曲线在每个块里旋转方向，消除了这种跳跃。曲线上相邻的两个格子在空间中也一定相邻。代价是键的计算稍复杂。两种曲线都不绑定某个特定长度 $N$。无论缓存多大，曲线里都已有与之匹配的块。这种性质称为缓存无关（cache-oblivious）。
+
+## 代码：在128×128体素网格上模拟LRU缓存
+
+从正方形盒子中挖掉一个圆形障碍物，得到体素网格。这与LBM代码把STL体素化之后得到的形状相同。用四种方式编号。面像OpenFOAM一样按 owner 排序。把面循环读取的单元送进LRU（先淘汰最久未用的行）缓存，统计未命中。
+
+```python
+import numpy as np
+from collections import OrderedDict
+
+LINE = 8                    # cells per 64-byte cache line (1 double each)
+rng = np.random.default_rng(7)
+
+def voxel_cells(N):
+    # fluid voxels: square box minus a circular obstacle (LBM-style voxel mesh)
+    I, J = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    fluid = (I - N/2)**2 + (J - N/2)**2 > (N/5)**2
+    return np.argwhere(fluid)               # (i, j) of each fluid cell
+
+def morton_key(i, j):
+    k = 0
+    for b in range(16):
+        k |= ((int(i) >> b) & 1) << (2*b + 1) | ((int(j) >> b) & 1) << (2*b)
+    return k
+
+def hilbert_key(i, j, n):
+    x, y, d, s = int(i), int(j), 0, n // 2
+    while s > 0:
+        rx = 1 if x & s else 0
+        ry = 1 if y & s else 0
+        d += s * s * ((3 * rx) ^ ry)
+        if ry == 0:
+            if rx == 1:
+                x, y = n - 1 - x, n - 1 - y
+            x, y = y, x
+        s //= 2
+    return d
+
+def number_cells(cells, N, kind):
+    if kind == "random":
+        keys = rng.permutation(len(cells))
+    elif kind == "row-major":
+        keys = cells[:, 0] * N + cells[:, 1]
+    elif kind == "morton":
+        keys = [morton_key(i, j) for i, j in cells]
+    else:
+        keys = [hilbert_key(i, j, N) for i, j in cells]
+    order = np.argsort(keys, kind="stable")
+    idx = -np.ones((N, N), int)
+    idx[cells[order, 0], cells[order, 1]] = np.arange(len(cells))
+    return idx
+
+def face_list(idx):
+    N = idx.shape[0]
+    f = []
+    for di, dj in ((1, 0), (0, 1)):
+        a = idx[:N-di, :N-dj]; b = idx[di:, dj:]
+        m = (a >= 0) & (b >= 0)
+        o = np.minimum(a[m], b[m]); n = np.maximum(a[m], b[m])
+        f.append(np.stack([o, n], 1))
+    f = np.concatenate(f)
+    return f[np.lexsort((f[:, 1], f[:, 0]))]  # owner-sorted, like OpenFOAM
+
+def lru_misses(faces, n_lines):
+    cache, miss = OrderedDict(), 0
+    for o, n in faces:
+        for c in (o, n):
+            line = c // LINE
+            if line in cache:
+                cache.move_to_end(line)
+            else:
+                miss += 1
+                cache[line] = None
+                if len(cache) > n_lines:
+                    cache.popitem(last=False)
+    return miss
+
+N = 128
+cells = voxel_cells(N)
+print(f"fluid cells = {len(cells)}, grid = {N}x{N}, line = {LINE} cells")
+sizes = (8, 32, 128)
+print(f"{'ordering':>10} {'mean|gap|':>10} {'max|gap|':>9}" + "".join(f"  miss/face@{s:<3}" for s in sizes))
+for kind in ("random", "row-major", "morton", "hilbert"):
+    fc = face_list(number_cells(cells, N, kind))
+    gap = fc[:, 1] - fc[:, 0]
+    row = f"{kind:>10} {gap.mean():10.1f} {gap.max():9d}"
+    for s in sizes:
+        row += f"  {lru_misses(fc, s) / len(fc):13.3f}"
+    print(row)
+print(f"faces = {len(fc)}, compulsory miss/face = {len(cells)/LINE/len(fc):.3f}")
+
+print("\ncache = 32 lines (256 cells), widen the grid:")
+print(f"{'N':>5} {'row-major':>10} {'hilbert':>8}   (miss/face ÷ compulsory)")
+for N in (64, 128, 256, 512):
+    cells = voxel_cells(N)
+    ideal = len(cells) / LINE
+    r = [lru_misses(face_list(number_cells(cells, N, k)), 32) / ideal
+         for k in ("row-major", "hilbert")]
+    print(f"{N:5d} {r[0]:10.2f} {r[1]:8.2f}")
+```
+
+```text
+fluid cells = 14323, grid = 128x128, line = 8 cells
+  ordering  mean|gap|  max|gap|  miss/face@8    miss/face@32   miss/face@128
+    random     4787.9     14231          1.054          1.029          0.933
+ row-major       58.4       128          0.126          0.063          0.063
+    morton       50.0      4626          0.112          0.083          0.069
+   hilbert       59.0     11592          0.099          0.077          0.067
+faces = 28288, compulsory miss/face = 0.063
+
+cache = 32 lines (256 cells), widen the grid:
+    N  row-major  hilbert   (miss/face ÷ compulsory)
+   64       1.00     1.14
+  128       1.00     1.22
+  256       2.00     1.26
+  512       2.00     1.29
+```
+
+在浏览器里直接运行上面的代码。
+
+<FaceLoopCacheRace />
+
+默认值（N=128，缓存8行）下，左边的行优先收敛到0.126，右边的希尔伯特收敛到0.099。把 cache lines 提到32，行优先降到0.063并胜出。在此状态下把 grid N 调到256，只有行优先又跳回0.126。
+
+## 读表：1.054、0.126，还有2.00
+
+**1.054。** 随机编号每个面的未命中超过1。是强制未命中0.063的17倍。两个单元里每次都有一个来自主存。把缓存加到128行也只降到0.933。网格生成器按哈希顺序输出单元时，实际情况就是这样。
+
+**0.126。** 8条缓存行是64个单元。连一行128个单元都装不下。行优先编号把每一行都读了两次，恰好是理想值的2倍。同样的缓存下，Morton是0.112，希尔伯特是0.099。
+
+**2.00。** 第二张表才是关键。缓存固定为32行（256个单元），只加宽网格。行优先到 $N=128$ 为止都是1.00。完美。从 $N=256$ 起阶梯式跳到2.00。这正是两行512个单元超出缓存的时刻。希尔伯特只是从1.14慢慢升到1.29。
+
+缓存足够时，行优先最好。表中32行和128行两列里，行优先的0.063最低。空间填充曲线的价值不在平均性能，而在没有断崖。三维时需要放进缓存的不是一行，而是一整个平面 $N^2$。$256^2$ 个单元配上D3Q19分布函数就是10 MB。早已超过L2。
+
+## internal → boundary → processor 顺序的作用
+
+回到笔记里那一行。把面按内部面、边界面、处理器边界面的顺序存储，会带来三点好处。
+
+第一，循环可以无分支地拆开。`for f in range(n_internal)` 只遍历同时有 owner 和 neighbour 的面。边界条件的 if 语句从内层循环中消失。第二，每个边界块是连续区间。按块循环只需起止两个偏移量。第三，处理器面集中在末尾。先发起 halo 交换，再计算内部面，通信与计算便能重叠。
+
+这个顺序与空间填充曲线并不冲突。在每个区间内部按希尔伯特顺序编号即可。两种排序解决的是不同层面的问题。
+
+## 这个玩具省略了什么
+
+缓存假设为单级、全相联、纯LRU。真实CPU有L1、L2、L3，是组相联的，还有硬件预取器。预取器很善于捕捉行优先的固定步长。所以实测中行优先不会像这张表那么糟。
+
+每个单元的数据也只设为一个 double。D2Q9 LBM每个单元有9个。数组布局（AoS还是SoA）会改变每行的单元数。但排序的影响方向不变。重用距离是否超过缓存，这个问题依然存在。另一个二维拓扑问题见[BVH refit一文](/zh/posts/2026-12-01-bvh-refit-rebuild-taylor-green/)，网格依赖性见[点粒子核函数一文](/zh/posts/2026-11-26-point-particle-source-kernel/)。
+
+## 给新网格类加 renumber() 之前
+
+- 是否原样使用了网格文件给出的单元顺序？取决于生成器，它可能实际上是随机的。
+- 最长方向的一行（三维是一个平面）能放进L2吗？能的话，行优先就够了。
+- 是否使用八叉树或AMR？那样的话，Morton顺序已经免费到手。
+- 面数组是否按 internal → boundary → processor 切分？内层循环里还留着边界 if 吗？
+- 重新编号后，真的测过面循环的时间吗？本文的数字只是模型。

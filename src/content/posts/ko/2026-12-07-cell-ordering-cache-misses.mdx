@@ -1,0 +1,208 @@
+---
+title: "셀 번호만 섞었더니 캐시 미스가 17배 — 면 루프의 메모리 순서와 힐베르트 곡선"
+date: 2026-12-07
+description: "같은 복셀 메쉬도 셀 번호 매기는 방식에 따라 면 루프의 캐시 미스가 17배 달라진다. 행 우선·모턴·힐베르트 정렬을 LRU 시뮬레이션으로 비교한다."
+tags: ["Cache-Locality", "Space-Filling-Curve", "Unstructured-Grid", "Algorithms", "FVM"]
+locale: ko
+slug: 2026-12-07-cell-ordering-cache-misses
+takeaway: "행 우선 번호는 두 줄이 캐시에 들어갈 때까지만 완벽하고, 그 너머에서는 미스가 정확히 2배가 된다. 힐베르트 번호는 격자 폭과 무관하게 이상값의 1.3배 안에 머문다."
+draft: false
+---
+import { MemoryOrderCurveLab } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/MemoryOrderCurveLab'
+import { FaceLoopCacheRace } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/FaceLoopCacheRace'
+
+## 같은 메쉬, 같은 루프, 다른 속도
+
+LBM 코드의 클래스 구조를 정리하던 메모에 이런 줄이 있다. "Point 메모리 배열 순서: internal, boundary, processor." Face에도 같은 문장이 붙어 있다. 처음엔 사소한 규칙처럼 보인다. 그런데 이 한 줄이 솔버 속도를 몇 배씩 가른다.
+
+이 글은 셀 번호를 매기는 방식 하나로 면 루프(face loop)의 캐시 미스가 얼마나 달라지는지 잰다. 128×128 복셀 메쉬에서 번호만 바꿔 LRU 캐시를 흉내 낸다. 무작위 번호는 이상값의 17배를 낸다. 행 우선 번호는 격자가 넓어지면 갑자기 2배로 뛴다. 힐베르트 곡선은 그 절벽이 없다. 끝에는 internal → boundary → processor 순서가 왜 필요한지도 정리한다.
+
+## 면 루프는 메모리를 어떻게 건너뛰나
+
+유한체적 코드의 플럭스 계산은 면을 하나씩 돈다. 면마다 owner 셀과 neighbour 셀(면 양쪽의 두 셀) 값을 읽는다. 루프 순서는 면 번호를 따른다. 하지만 읽는 셀 주소는 셀 번호가 정한다.
+
+CPU는 메모리를 64바이트 단위인 캐시 라인(cache line, 한 번에 가져오는 메모리 덩어리)으로 읽는다. double 하나짜리 셀이면 한 라인에 8셀이 들어간다. 이웃 셀이 최근에 읽은 라인 안에 있으면 공짜다. 멀리 떨어져 있으면 주 메모리까지 다녀온다. 그 왕복은 덧셈 수백 번 값이다.
+
+그래서 물어야 할 것은 하나다. 공간에서 이웃인 두 셀이 메모리에서도 가까운가. 아래 시뮬레이션에서 직접 조작해보자.
+
+<MemoryOrderCurveLab />
+
+노란 커서가 메모리 순서대로 셀을 훑는다. 파란 칸은 최근에 지나간 셀, 곧 캐시에 남아 있을 법한 셀이다. 번호 방식을 random으로 바꾸면 이웃 링크가 거의 모두 빨갛게 변한다. hilbert에서 window를 줄여도 초록 비율이 크게 떨어지지 않는다는 점을 보라.
+
+## 번호는 공짜가 아니다: 간격과 재사용 거리
+
+면 하나의 owner와 neighbour 번호 차이를 간격(gap)이라 하자. 행렬로 보면 이것이 대역폭(bandwidth, 대각선에서 가장 먼 비영 원소까지의 거리)이다. 행 우선 번호에서 위아래 이웃의 간격은 정확히 한 행 길이 $N$이다.
+
+간격만으로는 부족하다. 캐시가 보는 것은 재사용 거리(reuse distance)다. 한 라인을 다시 쓰기 전까지 다른 라인을 몇 개 만졌는지를 센다. 그 수가 캐시 용량보다 작으면 적중이다.
+
+행 우선 번호는 이 거리가 거의 일정하다. 한 셀을 owner로 읽은 뒤, 아래 행 이웃으로 다시 읽기까지 약 두 행이 지나간다. 두 행이 캐시에 들어가면 미스는 최소다. 안 들어가면 모든 라인을 두 번 읽는다. 중간이 없다.
+
+$$\text{miss/face}_{\min} = \frac{N_c}{L\,N_f}$$
+
+$N_c$는 셀 수, $N_f$는 면 수, $L$은 라인당 셀 수다. 모든 라인을 딱 한 번씩만 가져오는 경우로, 강제 미스(compulsory miss)라 부른다.
+
+## 공간채움곡선: 모턴과 힐베르트
+
+해결책은 번호 자체에 2차원 근접성을 심는 것이다. 공간채움곡선(space-filling curve, 평면의 모든 칸을 한 번씩 지나는 연속 곡선)이 그 도구다.
+
+모턴(Z-order) 번호는 좌표 비트를 번갈아 끼워 만든다.
+
+$$k = \sum_{b} \left(2\,i_b + j_b\right) 4^{b}$$
+
+$i_b, j_b$는 행·열 인덱스의 $b$번째 비트다. 결과적으로 $2^b \times 2^b$ 블록이 항상 연속 번호를 갖는다. 옥트리 메쉬가 자연스럽게 이 순서를 쓰는 이유다. 단점은 블록 경계에서 Z자가 크게 점프한다는 것이다.
+
+힐베르트 곡선은 블록마다 방향을 돌려 그 점프를 없앤다. 곡선 위 연속한 두 칸은 항상 공간에서도 이웃이다. 대신 키 계산이 조금 복잡하다. 두 곡선 모두 특정 길이 $N$에 묶이지 않는다. 어떤 크기의 캐시든 그 크기에 맞는 블록이 곡선 안에 이미 들어 있다. 이런 성질을 캐시 무관(cache-oblivious)이라 한다.
+
+## 코드: 128×128 복셀 메쉬에서 LRU 캐시를 흉내 낸다
+
+정사각 상자에서 원형 장애물을 뺀 복셀 메쉬를 만든다. LBM 코드가 STL을 복셀로 바꾼 뒤 얻는 것과 같은 모양이다. 번호를 네 가지로 매긴다. 면은 OpenFOAM처럼 owner 순으로 정렬한다. 면 루프가 읽는 셀을 LRU(가장 오래 안 쓴 라인부터 버리는) 캐시에 흘려 미스를 센다.
+
+```python
+import numpy as np
+from collections import OrderedDict
+
+LINE = 8                    # cells per 64-byte cache line (1 double each)
+rng = np.random.default_rng(7)
+
+def voxel_cells(N):
+    # fluid voxels: square box minus a circular obstacle (LBM-style voxel mesh)
+    I, J = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    fluid = (I - N/2)**2 + (J - N/2)**2 > (N/5)**2
+    return np.argwhere(fluid)               # (i, j) of each fluid cell
+
+def morton_key(i, j):
+    k = 0
+    for b in range(16):
+        k |= ((int(i) >> b) & 1) << (2*b + 1) | ((int(j) >> b) & 1) << (2*b)
+    return k
+
+def hilbert_key(i, j, n):
+    x, y, d, s = int(i), int(j), 0, n // 2
+    while s > 0:
+        rx = 1 if x & s else 0
+        ry = 1 if y & s else 0
+        d += s * s * ((3 * rx) ^ ry)
+        if ry == 0:
+            if rx == 1:
+                x, y = n - 1 - x, n - 1 - y
+            x, y = y, x
+        s //= 2
+    return d
+
+def number_cells(cells, N, kind):
+    if kind == "random":
+        keys = rng.permutation(len(cells))
+    elif kind == "row-major":
+        keys = cells[:, 0] * N + cells[:, 1]
+    elif kind == "morton":
+        keys = [morton_key(i, j) for i, j in cells]
+    else:
+        keys = [hilbert_key(i, j, N) for i, j in cells]
+    order = np.argsort(keys, kind="stable")
+    idx = -np.ones((N, N), int)
+    idx[cells[order, 0], cells[order, 1]] = np.arange(len(cells))
+    return idx
+
+def face_list(idx):
+    N = idx.shape[0]
+    f = []
+    for di, dj in ((1, 0), (0, 1)):
+        a = idx[:N-di, :N-dj]; b = idx[di:, dj:]
+        m = (a >= 0) & (b >= 0)
+        o = np.minimum(a[m], b[m]); n = np.maximum(a[m], b[m])
+        f.append(np.stack([o, n], 1))
+    f = np.concatenate(f)
+    return f[np.lexsort((f[:, 1], f[:, 0]))]  # owner-sorted, like OpenFOAM
+
+def lru_misses(faces, n_lines):
+    cache, miss = OrderedDict(), 0
+    for o, n in faces:
+        for c in (o, n):
+            line = c // LINE
+            if line in cache:
+                cache.move_to_end(line)
+            else:
+                miss += 1
+                cache[line] = None
+                if len(cache) > n_lines:
+                    cache.popitem(last=False)
+    return miss
+
+N = 128
+cells = voxel_cells(N)
+print(f"fluid cells = {len(cells)}, grid = {N}x{N}, line = {LINE} cells")
+sizes = (8, 32, 128)
+print(f"{'ordering':>10} {'mean|gap|':>10} {'max|gap|':>9}" + "".join(f"  miss/face@{s:<3}" for s in sizes))
+for kind in ("random", "row-major", "morton", "hilbert"):
+    fc = face_list(number_cells(cells, N, kind))
+    gap = fc[:, 1] - fc[:, 0]
+    row = f"{kind:>10} {gap.mean():10.1f} {gap.max():9d}"
+    for s in sizes:
+        row += f"  {lru_misses(fc, s) / len(fc):13.3f}"
+    print(row)
+print(f"faces = {len(fc)}, compulsory miss/face = {len(cells)/LINE/len(fc):.3f}")
+
+print("\ncache = 32 lines (256 cells), widen the grid:")
+print(f"{'N':>5} {'row-major':>10} {'hilbert':>8}   (miss/face ÷ compulsory)")
+for N in (64, 128, 256, 512):
+    cells = voxel_cells(N)
+    ideal = len(cells) / LINE
+    r = [lru_misses(face_list(number_cells(cells, N, k)), 32) / ideal
+         for k in ("row-major", "hilbert")]
+    print(f"{N:5d} {r[0]:10.2f} {r[1]:8.2f}")
+```
+
+```text
+fluid cells = 14323, grid = 128x128, line = 8 cells
+  ordering  mean|gap|  max|gap|  miss/face@8    miss/face@32   miss/face@128
+    random     4787.9     14231          1.054          1.029          0.933
+ row-major       58.4       128          0.126          0.063          0.063
+    morton       50.0      4626          0.112          0.083          0.069
+   hilbert       59.0     11592          0.099          0.077          0.067
+faces = 28288, compulsory miss/face = 0.063
+
+cache = 32 lines (256 cells), widen the grid:
+    N  row-major  hilbert   (miss/face ÷ compulsory)
+   64       1.00     1.14
+  128       1.00     1.22
+  256       2.00     1.26
+  512       2.00     1.29
+```
+
+위 코드를 브라우저에서 직접 돌려보자.
+
+<FaceLoopCacheRace />
+
+기본값(N=128, 캐시 8라인)에서 왼쪽 행 우선은 0.126, 오른쪽 힐베르트는 0.099에 수렴한다. cache lines를 32로 올리면 행 우선이 0.063으로 떨어져 이긴다. 그 상태에서 grid N을 256으로 키우면 행 우선만 다시 0.126으로 튄다.
+
+## 표 읽기: 1.054, 0.126, 그리고 2.00
+
+**1.054.** 무작위 번호는 면 하나당 미스가 1을 넘는다. 강제 미스 0.063의 17배다. 셀 둘 중 하나는 매번 주 메모리에서 온다. 캐시를 128라인으로 늘려도 0.933에 그친다. 메쉬 생성기가 셀을 해시 순서로 뱉는 경우가 실제로 이렇다.
+
+**0.126.** 캐시 8라인은 64셀이다. 한 행 128셀도 못 담는다. 행 우선 번호는 라인을 모두 두 번 읽는다. 이상값의 정확히 2배다. 같은 캐시에서 모턴은 0.112, 힐베르트는 0.099다.
+
+**2.00.** 두 번째 표가 핵심이다. 캐시를 32라인(256셀)으로 고정하고 격자만 넓혔다. 행 우선은 $N=128$까지 1.00이다. 완벽하다. $N=256$부터 2.00으로 계단처럼 뛴다. 두 행 512셀이 캐시를 넘는 순간이다. 힐베르트는 1.14에서 1.29로 천천히 올라갈 뿐이다.
+
+캐시가 충분하면 행 우선이 최선이다. 표의 32·128라인 열에서 행 우선이 0.063으로 가장 낮다. 공간채움곡선의 가치는 평균 성능이 아니다. 절벽이 없다는 데 있다. 3차원에서는 행 대신 한 평면 $N^2$이 캐시에 들어가야 한다. $256^2$ 셀에 D3Q19 분포함수면 10 MB다. L2 캐시는 이미 넘었다.
+
+## internal → boundary → processor 순서가 하는 일
+
+메모의 그 한 줄로 돌아가자. 면을 내부면, 경계면, 프로세서 경계면 순으로 저장하면 세 가지가 생긴다.
+
+첫째, 루프가 분기 없이 쪼개진다. `for f in range(n_internal)`은 owner와 neighbour가 모두 있는 면만 돈다. 경계 조건 if문이 내부 루프에서 사라진다. 둘째, 경계 패치가 연속 구간이 된다. 패치별 루프가 시작·끝 오프셋 두 개로 끝난다. 셋째, 프로세서 면이 맨 뒤에 모인다. halo 교환을 시작해 두고 내부면을 계산하면 통신과 계산이 겹친다.
+
+이 순서는 공간채움곡선과 충돌하지 않는다. 각 구간 안에서 셀을 힐베르트 순서로 매기면 된다. 두 정렬은 서로 다른 층의 문제다.
+
+## 이 장난감이 덜어낸 것
+
+캐시는 한 단계, 완전 연관(fully associative), 순수 LRU로 가정했다. 실제 CPU는 L1·L2·L3가 있고 집합 연관이며 하드웨어 프리페처가 있다. 프리페처는 행 우선의 일정한 보폭을 잘 잡는다. 그래서 실측에서는 행 우선이 이 표보다 덜 나쁘게 나온다.
+
+셀당 데이터도 double 하나로 뒀다. D2Q9 LBM이면 셀당 9개다. 배열 배치(AoS냐 SoA냐)에 따라 라인당 셀 수가 달라진다. 그래도 순서의 효과는 같은 방향이다. 재사용 거리가 캐시를 넘느냐의 문제는 그대로 남는다. 2D 메쉬의 다른 위상 문제는 [BVH refit 글](/ko/posts/2026-12-01-bvh-refit-rebuild-taylor-green/)에서, 격자 의존성은 [점 입자 커널 글](/ko/posts/2026-11-26-point-particle-source-kernel/)에서 다뤘다.
+
+## 새 메쉬 클래스에 renumber()를 넣기 전에
+
+- 메쉬 파일이 준 셀 순서를 그대로 쓰고 있는가. 생성기에 따라 사실상 무작위다.
+- 가장 긴 방향의 한 행(3D면 한 평면) 크기가 L2에 들어가는가. 들어간다면 행 우선으로 충분하다.
+- 옥트리나 AMR을 쓰는가. 그렇다면 모턴 순서는 이미 공짜로 손에 있다.
+- 면 배열이 internal → boundary → processor 순으로 끊겨 있는가. 내부 루프에 경계 if문이 남아 있지 않은가.
+- 재번호 뒤 면 루프 시간을 실제로 쟀는가. 이 글의 숫자는 모델일 뿐이다.

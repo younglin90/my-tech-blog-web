@@ -1,0 +1,208 @@
+---
+title: "Barajar la numeración de celdas multiplicó por 17 los fallos de caché — orden en memoria de los bucles de caras y la curva de Hilbert"
+date: 2026-12-07
+description: "En la misma malla de vóxeles, solo la numeración de celdas cambia 17 veces los fallos de caché del bucle de caras. Una simulación LRU compara orden aleatorio, por filas, Morton y Hilbert."
+tags: ["Cache-Locality", "Space-Filling-Curve", "Unstructured-Grid", "Algorithms", "FVM"]
+locale: es
+slug: 2026-12-07-cell-ordering-cache-misses
+takeaway: "La numeración por filas es perfecta solo mientras dos filas caben en caché; más allá, los fallos se duplican exactamente. La numeración de Hilbert se mantiene dentro de 1.3 veces el ideal sin importar el ancho de la malla."
+draft: false
+---
+import { MemoryOrderCurveLab } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/MemoryOrderCurveLab'
+import { FaceLoopCacheRace } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/FaceLoopCacheRace'
+
+## Misma malla, mismo bucle, distinta velocidad
+
+En unas notas sobre la estructura de clases de un código LBM aparece esta línea: "orden en memoria de Point: internal, boundary, processor". Bajo Face figura la misma frase. Parece una regla menor. En la práctica, una línea así puede cambiar la velocidad del solver varias veces.
+
+Este artículo mide cuánto cambian los fallos de caché de un bucle de caras (face loop) solo por la numeración de celdas. En una malla de vóxeles de 128×128 se cambia únicamente la numeración y se simula una caché LRU. La numeración aleatoria cuesta 17 veces el ideal. La numeración por filas se duplica de golpe cuando la malla se ensancha. La curva de Hilbert no tiene ese precipicio. Al final se explica también por qué importa el orden internal → boundary → processor.
+
+## Cómo salta por la memoria un bucle de caras
+
+El cálculo de flujos en un código de volúmenes finitos recorre las caras. Cada cara lee la celda owner y la celda neighbour (las dos celdas a cada lado). El bucle sigue la numeración de caras. Pero las direcciones leídas las fija la numeración de celdas.
+
+La CPU lee la memoria en líneas de caché de 64 bytes (el bloque que se trae de una vez). Con un double por celda, una línea contiene 8 celdas. Si la vecina está en una línea leída hace poco, el acceso sale gratis. Si está lejos, hay que ir hasta la memoria principal. Ese viaje cuesta cientos de sumas.
+
+Así que la pregunta es una sola. ¿Dos celdas vecinas en el espacio también están cerca en memoria? La siguiente simulación permite comprobarlo directamente.
+
+<MemoryOrderCurveLab />
+
+El cursor amarillo recorre las celdas en orden de memoria. Las celdas azules se visitaron hace poco, así que probablemente siguen en caché. Con random, casi todos los enlaces a vecinas se vuelven rojos. Con hilbert, reducir window apenas baja la fracción verde.
+
+## La numeración no es gratis: salto y distancia de reutilización
+
+Llamemos salto (gap) a la diferencia de índices entre owner y neighbour de una cara. En términos de matriz es el ancho de banda (distancia de la diagonal al elemento no nulo más lejano). En la numeración por filas, el salto hacia la celda de arriba o abajo es exactamente una fila, $N$.
+
+El salto no basta. A la caché le importa la distancia de reutilización (reuse distance): cuántas otras líneas se tocan antes de volver a usar una línea. Si esa cantidad es menor que la capacidad de la caché, hay acierto.
+
+En la numeración por filas esa distancia es casi constante. Tras leer una celda como owner, pasan unas dos filas antes de que su vecina inferior la vuelva a leer. Si dos filas caben, los fallos son mínimos. Si no caben, cada línea se carga dos veces. No hay término medio.
+
+$$\text{miss/face}_{\min} = \frac{N_c}{L\,N_f}$$
+
+$N_c$ es el número de celdas, $N_f$ el de caras y $L$ las celdas por línea. Es el caso en que cada línea se trae exactamente una vez, llamado fallo obligatorio (compulsory miss).
+
+## Curvas que llenan el espacio: Morton y Hilbert
+
+La solución es incrustar la proximidad 2D en la propia numeración. Las curvas que llenan el espacio (space-filling curves, curvas continuas que pasan una vez por cada celda del plano) son la herramienta.
+
+La numeración de Morton (Z-order) intercala los bits de las coordenadas.
+
+$$k = \sum_{b} \left(2\,i_b + j_b\right) 4^{b}$$
+
+$i_b, j_b$ son los bits $b$-ésimos de los índices de fila y columna. Así, cada bloque $2^b \times 2^b$ recibe números consecutivos. Por eso las mallas octree usan este orden de forma natural. La desventaja es el gran salto en Z en los bordes de bloque.
+
+La curva de Hilbert gira cada bloque para eliminar esos saltos. Dos celdas consecutivas en la curva siempre son vecinas en el espacio. A cambio, el cálculo de la clave es algo más complejo. Ninguna de las dos curvas está atada a una longitud $N$ concreta. Sea cual sea el tamaño de la caché, la curva ya contiene un bloque de ese tamaño. Esta propiedad se llama cache-oblivious.
+
+## Código: simular una caché LRU en una malla de vóxeles de 128×128
+
+Se construye una malla de vóxeles: una caja cuadrada menos un obstáculo circular. Es la misma forma que obtiene un código LBM al voxelizar un STL. Las celdas se numeran de cuatro maneras. Las caras se ordenan por owner, como en OpenFOAM. Las celdas que lee el bucle de caras pasan por una caché LRU (descarta la línea usada hace más tiempo) y se cuentan los fallos.
+
+```python
+import numpy as np
+from collections import OrderedDict
+
+LINE = 8                    # cells per 64-byte cache line (1 double each)
+rng = np.random.default_rng(7)
+
+def voxel_cells(N):
+    # fluid voxels: square box minus a circular obstacle (LBM-style voxel mesh)
+    I, J = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    fluid = (I - N/2)**2 + (J - N/2)**2 > (N/5)**2
+    return np.argwhere(fluid)               # (i, j) of each fluid cell
+
+def morton_key(i, j):
+    k = 0
+    for b in range(16):
+        k |= ((int(i) >> b) & 1) << (2*b + 1) | ((int(j) >> b) & 1) << (2*b)
+    return k
+
+def hilbert_key(i, j, n):
+    x, y, d, s = int(i), int(j), 0, n // 2
+    while s > 0:
+        rx = 1 if x & s else 0
+        ry = 1 if y & s else 0
+        d += s * s * ((3 * rx) ^ ry)
+        if ry == 0:
+            if rx == 1:
+                x, y = n - 1 - x, n - 1 - y
+            x, y = y, x
+        s //= 2
+    return d
+
+def number_cells(cells, N, kind):
+    if kind == "random":
+        keys = rng.permutation(len(cells))
+    elif kind == "row-major":
+        keys = cells[:, 0] * N + cells[:, 1]
+    elif kind == "morton":
+        keys = [morton_key(i, j) for i, j in cells]
+    else:
+        keys = [hilbert_key(i, j, N) for i, j in cells]
+    order = np.argsort(keys, kind="stable")
+    idx = -np.ones((N, N), int)
+    idx[cells[order, 0], cells[order, 1]] = np.arange(len(cells))
+    return idx
+
+def face_list(idx):
+    N = idx.shape[0]
+    f = []
+    for di, dj in ((1, 0), (0, 1)):
+        a = idx[:N-di, :N-dj]; b = idx[di:, dj:]
+        m = (a >= 0) & (b >= 0)
+        o = np.minimum(a[m], b[m]); n = np.maximum(a[m], b[m])
+        f.append(np.stack([o, n], 1))
+    f = np.concatenate(f)
+    return f[np.lexsort((f[:, 1], f[:, 0]))]  # owner-sorted, like OpenFOAM
+
+def lru_misses(faces, n_lines):
+    cache, miss = OrderedDict(), 0
+    for o, n in faces:
+        for c in (o, n):
+            line = c // LINE
+            if line in cache:
+                cache.move_to_end(line)
+            else:
+                miss += 1
+                cache[line] = None
+                if len(cache) > n_lines:
+                    cache.popitem(last=False)
+    return miss
+
+N = 128
+cells = voxel_cells(N)
+print(f"fluid cells = {len(cells)}, grid = {N}x{N}, line = {LINE} cells")
+sizes = (8, 32, 128)
+print(f"{'ordering':>10} {'mean|gap|':>10} {'max|gap|':>9}" + "".join(f"  miss/face@{s:<3}" for s in sizes))
+for kind in ("random", "row-major", "morton", "hilbert"):
+    fc = face_list(number_cells(cells, N, kind))
+    gap = fc[:, 1] - fc[:, 0]
+    row = f"{kind:>10} {gap.mean():10.1f} {gap.max():9d}"
+    for s in sizes:
+        row += f"  {lru_misses(fc, s) / len(fc):13.3f}"
+    print(row)
+print(f"faces = {len(fc)}, compulsory miss/face = {len(cells)/LINE/len(fc):.3f}")
+
+print("\ncache = 32 lines (256 cells), widen the grid:")
+print(f"{'N':>5} {'row-major':>10} {'hilbert':>8}   (miss/face ÷ compulsory)")
+for N in (64, 128, 256, 512):
+    cells = voxel_cells(N)
+    ideal = len(cells) / LINE
+    r = [lru_misses(face_list(number_cells(cells, N, k)), 32) / ideal
+         for k in ("row-major", "hilbert")]
+    print(f"{N:5d} {r[0]:10.2f} {r[1]:8.2f}")
+```
+
+```text
+fluid cells = 14323, grid = 128x128, line = 8 cells
+  ordering  mean|gap|  max|gap|  miss/face@8    miss/face@32   miss/face@128
+    random     4787.9     14231          1.054          1.029          0.933
+ row-major       58.4       128          0.126          0.063          0.063
+    morton       50.0      4626          0.112          0.083          0.069
+   hilbert       59.0     11592          0.099          0.077          0.067
+faces = 28288, compulsory miss/face = 0.063
+
+cache = 32 lines (256 cells), widen the grid:
+    N  row-major  hilbert   (miss/face ÷ compulsory)
+   64       1.00     1.14
+  128       1.00     1.22
+  256       2.00     1.26
+  512       2.00     1.29
+```
+
+Ahora el código anterior se ejecuta directamente en el navegador.
+
+<FaceLoopCacheRace />
+
+Con los valores por defecto (N=128, 8 líneas de caché), el orden por filas a la izquierda converge a 0.126 y Hilbert a la derecha a 0.099. Al subir cache lines a 32, el orden por filas baja a 0.063 y gana. Si luego se sube grid N a 256, solo el orden por filas vuelve a saltar a 0.126.
+
+## Lectura de la tabla: 1.054, 0.126 y 2.00
+
+**1.054.** La numeración aleatoria supera un fallo por cara. Son 17 veces el obligatorio de 0.063. Una de las dos celdas viene de memoria principal cada vez. Ni con 128 líneas baja de 0.933. Esto ocurre cuando un generador de mallas emite las celdas en orden de hash.
+
+**0.126.** Ocho líneas son 64 celdas. No cabe ni una fila de 128. La numeración por filas carga cada línea dos veces: exactamente el doble del ideal. Con la misma caché, Morton da 0.112 y Hilbert 0.099.
+
+**2.00.** La segunda tabla es la clave. La caché queda fija en 32 líneas (256 celdas) y solo se ensancha la malla. El orden por filas vale 1.00 hasta $N=128$. Perfecto. Desde $N=256$ salta en escalón a 2.00. Es el momento en que dos filas, 512 celdas, desbordan la caché. Hilbert apenas sube de 1.14 a 1.29.
+
+Con caché suficiente, el orden por filas es el mejor. En las columnas de 32 y 128 líneas tiene el valor más bajo, 0.063. El valor de una curva que llena el espacio no es el rendimiento medio. Es la ausencia de precipicio. En 3D debe caber un plano entero de $N^2$ celdas en lugar de una fila. Con $256^2$ celdas y distribuciones D3Q19 son 10 MB. Ya por encima de L2.
+
+## Qué hace el orden internal → boundary → processor
+
+Volvamos a aquella línea de las notas. Guardar las caras como internas, luego de frontera y luego de procesador aporta tres cosas.
+
+Primero, los bucles se dividen sin ramas. `for f in range(n_internal)` recorre solo caras con owner y neighbour. Los if de condiciones de contorno salen del bucle interno. Segundo, cada parche de frontera es un intervalo contiguo. Un bucle por parche solo necesita dos desplazamientos, inicio y fin. Tercero, las caras de procesador quedan al final. Se inicia el intercambio de halo, se calculan las caras internas y la comunicación se solapa con el cálculo.
+
+Este orden no choca con las curvas que llenan el espacio. Basta numerar las celdas en orden de Hilbert dentro de cada intervalo. Los dos ordenamientos resuelven problemas de capas distintas.
+
+## Lo que este modelo de juguete deja fuera
+
+La caché es de un nivel, totalmente asociativa y LRU pura. Las CPU reales tienen L1, L2 y L3, asociatividad por conjuntos y prefetchers de hardware. Los prefetchers captan bien el paso constante del orden por filas. Por eso, en mediciones reales, el orden por filas sale menos mal que en esta tabla.
+
+Cada celda guarda además un solo double. Un LBM D2Q9 tiene nueve. La disposición de arreglos (AoS o SoA) cambia las celdas por línea. Aun así, el efecto del orden apunta en la misma dirección. La pregunta sigue siendo si la distancia de reutilización supera la caché. Otro problema de topología 2D se trató en el [artículo sobre BVH refit](/es/posts/2026-12-01-bvh-refit-rebuild-taylor-green/), y la dependencia de malla en el [artículo sobre kernels de partícula puntual](/es/posts/2026-11-26-point-particle-source-kernel/).
+
+## Antes de añadir renumber() a una nueva clase de malla
+
+- ¿Se usa tal cual el orden de celdas del archivo de malla? Según el generador, es prácticamente aleatorio.
+- ¿Cabe en L2 una fila en la dirección más larga (un plano en 3D)? Si cabe, el orden por filas basta.
+- ¿Se usa octree o AMR? Entonces el orden de Morton ya está disponible gratis.
+- ¿El arreglo de caras está dividido como internal → boundary → processor? ¿Quedan if de frontera en el bucle interno?
+- ¿Se midió de verdad el tiempo del bucle de caras tras renumerar? Las cifras de aquí son solo un modelo.

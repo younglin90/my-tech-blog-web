@@ -1,0 +1,208 @@
+---
+title: "Shuffling Cell Numbers Made Cache Misses 17x Worse — Memory Order in Face Loops and the Hilbert Curve"
+date: 2026-12-07
+description: "On the same voxel mesh, cell numbering alone changes face-loop cache misses by 17x. An LRU cache simulation compares random, row-major, Morton, and Hilbert ordering."
+tags: ["Cache-Locality", "Space-Filling-Curve", "Unstructured-Grid", "Algorithms", "FVM"]
+locale: en
+slug: 2026-12-07-cell-ordering-cache-misses
+takeaway: "Row-major numbering is perfect only while two rows fit in cache; past that point misses double exactly. Hilbert numbering stays within 1.3x of ideal regardless of grid width."
+draft: false
+---
+import { MemoryOrderCurveLab } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/MemoryOrderCurveLab'
+import { FaceLoopCacheRace } from '@/components/post-viz/2026-12-07-cell-ordering-cache-misses/FaceLoopCacheRace'
+
+## Same mesh, same loop, different speed
+
+My design notes for an LBM code's class layout contain this line: "Point memory order: internal, boundary, processor." The same sentence appears under Face. It looks like a housekeeping rule. In practice, a line like that can change solver speed by several times.
+
+This post measures how much the cell numbering alone changes cache misses in a face loop. On a 128×128 voxel mesh, I only change the numbering and replay the accesses through a simulated LRU cache. Random numbering costs 17x the ideal. Row-major numbering suddenly doubles once the grid gets wide. The Hilbert curve has no such cliff. At the end I explain why the internal → boundary → processor order matters too.
+
+## How a face loop jumps through memory
+
+Flux evaluation in a finite-volume code walks over faces. Each face reads its owner and neighbour cells (the two cells on either side). The loop follows face numbers. But the addresses it reads are set by cell numbers.
+
+The CPU reads memory in 64-byte cache lines (the chunk fetched at once). With one double per cell, a line holds 8 cells. If a neighbour sits in a recently loaded line, the read is free. If it is far away, the CPU goes all the way to main memory. That round trip costs hundreds of additions.
+
+So there is one question to ask. Are two cells that touch in space also close in memory? Try it in the simulation below.
+
+<MemoryOrderCurveLab />
+
+The yellow cursor walks cells in memory order. Blue cells were passed recently, so they are likely still cached. Switch to random and almost every neighbour link turns red. With hilbert, notice that shrinking the window barely lowers the green fraction.
+
+## Numbering isn't free: gap and reuse distance
+
+Call the index difference between a face's owner and neighbour its gap. In matrix terms this is the bandwidth (distance from the diagonal to the farthest nonzero). In row-major numbering, the gap to the cell above or below is exactly one row length, $N$.
+
+The gap alone isn't enough. The cache cares about reuse distance: how many other lines you touch before using a line again. If that count is below the cache capacity, you hit.
+
+Row-major numbering has an almost constant reuse distance. After a cell is read as owner, about two rows go by before its lower neighbour reads it again. If two rows fit, misses are minimal. If they don't, every line gets loaded twice. There is no middle ground.
+
+$$\text{miss/face}_{\min} = \frac{N_c}{L\,N_f}$$
+
+$N_c$ is the cell count, $N_f$ the face count, and $L$ the cells per line. This is the case where every line is fetched exactly once, called the compulsory miss.
+
+## Space-filling curves: Morton and Hilbert
+
+The fix is to bake 2D proximity into the numbering itself. Space-filling curves (continuous curves that visit every cell of the plane once) are the tool.
+
+Morton (Z-order) numbering interleaves the coordinate bits.
+
+$$k = \sum_{b} \left(2\,i_b + j_b\right) 4^{b}$$
+
+$i_b, j_b$ are the $b$-th bits of the row and column indices. Every $2^b \times 2^b$ block gets consecutive numbers. That's why octree meshes use this order naturally. The downside is the large Z-shaped jump at block boundaries.
+
+The Hilbert curve rotates each block to remove those jumps. Consecutive cells on the curve are always neighbours in space. The key computation is slightly more involved. Neither curve is tied to a specific length $N$. Whatever the cache size, a block matching it already exists inside the curve. This property is called cache-oblivious.
+
+## Code: simulating an LRU cache on a 128×128 voxel mesh
+
+I build a voxel mesh from a square box minus a circular obstacle. It's the same shape an LBM code gets after voxelizing an STL. Cells are numbered four ways. Faces are sorted by owner, as in OpenFOAM. The cells read by the face loop are streamed through an LRU (evict the least recently used line) cache, and misses are counted.
+
+```python
+import numpy as np
+from collections import OrderedDict
+
+LINE = 8                    # cells per 64-byte cache line (1 double each)
+rng = np.random.default_rng(7)
+
+def voxel_cells(N):
+    # fluid voxels: square box minus a circular obstacle (LBM-style voxel mesh)
+    I, J = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    fluid = (I - N/2)**2 + (J - N/2)**2 > (N/5)**2
+    return np.argwhere(fluid)               # (i, j) of each fluid cell
+
+def morton_key(i, j):
+    k = 0
+    for b in range(16):
+        k |= ((int(i) >> b) & 1) << (2*b + 1) | ((int(j) >> b) & 1) << (2*b)
+    return k
+
+def hilbert_key(i, j, n):
+    x, y, d, s = int(i), int(j), 0, n // 2
+    while s > 0:
+        rx = 1 if x & s else 0
+        ry = 1 if y & s else 0
+        d += s * s * ((3 * rx) ^ ry)
+        if ry == 0:
+            if rx == 1:
+                x, y = n - 1 - x, n - 1 - y
+            x, y = y, x
+        s //= 2
+    return d
+
+def number_cells(cells, N, kind):
+    if kind == "random":
+        keys = rng.permutation(len(cells))
+    elif kind == "row-major":
+        keys = cells[:, 0] * N + cells[:, 1]
+    elif kind == "morton":
+        keys = [morton_key(i, j) for i, j in cells]
+    else:
+        keys = [hilbert_key(i, j, N) for i, j in cells]
+    order = np.argsort(keys, kind="stable")
+    idx = -np.ones((N, N), int)
+    idx[cells[order, 0], cells[order, 1]] = np.arange(len(cells))
+    return idx
+
+def face_list(idx):
+    N = idx.shape[0]
+    f = []
+    for di, dj in ((1, 0), (0, 1)):
+        a = idx[:N-di, :N-dj]; b = idx[di:, dj:]
+        m = (a >= 0) & (b >= 0)
+        o = np.minimum(a[m], b[m]); n = np.maximum(a[m], b[m])
+        f.append(np.stack([o, n], 1))
+    f = np.concatenate(f)
+    return f[np.lexsort((f[:, 1], f[:, 0]))]  # owner-sorted, like OpenFOAM
+
+def lru_misses(faces, n_lines):
+    cache, miss = OrderedDict(), 0
+    for o, n in faces:
+        for c in (o, n):
+            line = c // LINE
+            if line in cache:
+                cache.move_to_end(line)
+            else:
+                miss += 1
+                cache[line] = None
+                if len(cache) > n_lines:
+                    cache.popitem(last=False)
+    return miss
+
+N = 128
+cells = voxel_cells(N)
+print(f"fluid cells = {len(cells)}, grid = {N}x{N}, line = {LINE} cells")
+sizes = (8, 32, 128)
+print(f"{'ordering':>10} {'mean|gap|':>10} {'max|gap|':>9}" + "".join(f"  miss/face@{s:<3}" for s in sizes))
+for kind in ("random", "row-major", "morton", "hilbert"):
+    fc = face_list(number_cells(cells, N, kind))
+    gap = fc[:, 1] - fc[:, 0]
+    row = f"{kind:>10} {gap.mean():10.1f} {gap.max():9d}"
+    for s in sizes:
+        row += f"  {lru_misses(fc, s) / len(fc):13.3f}"
+    print(row)
+print(f"faces = {len(fc)}, compulsory miss/face = {len(cells)/LINE/len(fc):.3f}")
+
+print("\ncache = 32 lines (256 cells), widen the grid:")
+print(f"{'N':>5} {'row-major':>10} {'hilbert':>8}   (miss/face ÷ compulsory)")
+for N in (64, 128, 256, 512):
+    cells = voxel_cells(N)
+    ideal = len(cells) / LINE
+    r = [lru_misses(face_list(number_cells(cells, N, k)), 32) / ideal
+         for k in ("row-major", "hilbert")]
+    print(f"{N:5d} {r[0]:10.2f} {r[1]:8.2f}")
+```
+
+```text
+fluid cells = 14323, grid = 128x128, line = 8 cells
+  ordering  mean|gap|  max|gap|  miss/face@8    miss/face@32   miss/face@128
+    random     4787.9     14231          1.054          1.029          0.933
+ row-major       58.4       128          0.126          0.063          0.063
+    morton       50.0      4626          0.112          0.083          0.069
+   hilbert       59.0     11592          0.099          0.077          0.067
+faces = 28288, compulsory miss/face = 0.063
+
+cache = 32 lines (256 cells), widen the grid:
+    N  row-major  hilbert   (miss/face ÷ compulsory)
+   64       1.00     1.14
+  128       1.00     1.22
+  256       2.00     1.26
+  512       2.00     1.29
+```
+
+Run the code above directly in your browser.
+
+<FaceLoopCacheRace />
+
+At the defaults (N=128, 8 cache lines), row-major on the left converges to 0.126 and Hilbert on the right to 0.099. Raise cache lines to 32 and row-major drops to 0.063 and wins. Then raise grid N to 256, and only row-major jumps back to 0.126.
+
+## Reading the table: 1.054, 0.126, and 2.00
+
+**1.054.** Random numbering takes more than one miss per face. That is 17x the compulsory 0.063. One of the two cells comes from main memory every time. Even 128 cache lines only bring it to 0.933. This is what happens when a mesh generator emits cells in hash order.
+
+**0.126.** Eight cache lines are 64 cells. That can't hold even one 128-cell row. Row-major numbering loads every line twice, exactly 2x ideal. With the same cache, Morton gets 0.112 and Hilbert 0.099.
+
+**2.00.** The second table is the key result. Cache is fixed at 32 lines (256 cells) and only the grid widens. Row-major sits at 1.00 up to $N=128$. Perfect. From $N=256$ it steps to 2.00. That's the moment two rows, 512 cells, overflow the cache. Hilbert merely creeps from 1.14 to 1.29.
+
+With enough cache, row-major is the best. In the 32- and 128-line columns, row-major has the lowest value, 0.063. The value of a space-filling curve isn't average performance. It's the absence of a cliff. In 3D, a whole plane of $N^2$ cells has to fit instead of a row. At $256^2$ cells with D3Q19 distributions, that's 10 MB. Already past L2.
+
+## What internal → boundary → processor order does
+
+Back to that line in the notes. Storing faces as internal, then boundary, then processor faces buys three things.
+
+First, loops split without branches. `for f in range(n_internal)` covers only faces with both owner and neighbour. Boundary-condition ifs leave the inner loop. Second, each boundary patch is a contiguous range. A per-patch loop needs only a start and end offset. Third, processor faces gather at the end. Start the halo exchange, compute internal faces, and communication overlaps computation.
+
+This order doesn't conflict with space-filling curves. Number cells in Hilbert order inside each range. The two sorts solve problems at different layers.
+
+## What this toy leaves out
+
+The cache is one level, fully associative, pure LRU. Real CPUs have L1, L2, L3, set associativity, and hardware prefetchers. Prefetchers catch the constant stride of row-major well. So real measurements make row-major look less bad than this table.
+
+Each cell also holds a single double. D2Q9 LBM has nine. The array layout (AoS vs SoA) changes the cells per line. The effect of ordering still points the same way. Whether reuse distance exceeds the cache is still the question. I covered another 2D topology problem in the [BVH refit post](/en/posts/2026-12-01-bvh-refit-rebuild-taylor-green/) and grid dependence in the [point-particle kernel post](/en/posts/2026-11-26-point-particle-source-kernel/).
+
+## Before adding renumber() to a new mesh class
+
+- Are you using the cell order the mesh file gave you? Depending on the generator, it's effectively random.
+- Does one row along the longest direction (one plane in 3D) fit in L2? If so, row-major is enough.
+- Do you use an octree or AMR? Then Morton order is already in hand for free.
+- Is the face array split as internal → boundary → processor? Are there boundary ifs left in the inner loop?
+- Did you actually time the face loop after renumbering? The numbers here are only a model.
