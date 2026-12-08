@@ -1,0 +1,194 @@
+---
+title: "打开预处理反而慢了2.5倍 — 网格雷诺数0.1时需要的黏性参考速度ν/Δx"
+date: 2026-12-09
+description: "低马赫预处理的参考速度若只取流速,在黏性主导的网格中收敛会崩溃。用一个ν/Δx下限即可解决,本文用特征值和一维实验说明原因。"
+tags: ["Preconditioning", "Low-Mach", "Viscosity", "Compressible", "Cell-Reynolds"]
+locale: zh
+slug: 2026-12-09-preconditioning-viscous-cutoff-velocity
+takeaway: "参考速度Vr应取流速|u|与黏性速度ν/Δx中的较大者。在网格雷诺数小于1的网格中只用流速,预处理反而会拖慢收敛。"
+draft: false
+---
+import { ViscousCutoffEigenLab } from '@/components/post-viz/2026-12-09-preconditioning-viscous-cutoff-velocity/ViscousCutoffEigenLab'
+import { CellReynoldsCutoffRace } from '@/components/post-viz/2026-12-09-preconditioning-viscous-cutoff-velocity/CellReynoldsCutoffRace'
+
+## 预处理反而拖慢收敛的那一天
+
+我给马赫数0.05的流动打开了低马赫预处理(preconditioning)。迭代次数从1,692次降到244次。到这里都符合教科书。
+
+接着用同一份代码加密网格,去算黏性主导的区域。这一次,打开预处理的一方花了20,272次。关闭的一方只要7,967次。预处理反而慢了2.5倍。再加密一些,6万次以内干脆不收敛。
+
+本文追查其原因。罪魁祸首是预处理矩阵里的一行:**参考速度**(reference velocity,$V_r$)。读完之后,你能说明$V_r$公式里为什么要有$\nu/\Delta x$项,以及去掉它会在哪些网格里坏掉什么。
+
+## 一个参考速度决定三个特征值
+
+采用一维低马赫线性模型。密度固定为1,只保留压力$p$、速度$u$和温度$T$。用伪时间$\tau$推进到定常解。
+
+$$
+\Gamma^{-1}\frac{\partial q}{\partial \tau} + A\frac{\partial q}{\partial x} = V\frac{\partial^2 q}{\partial x^2} + S,\qquad
+\Gamma^{-1} = \mathrm{diag}\!\left(\frac{1}{\beta^2},\,1,\,1\right)
+$$
+
+$q=(p,u,T)$,$A$是对流雅可比矩阵,$V=\mathrm{diag}(0,\nu,\nu)$表示黏性和热扩散,$S$是源项。若是物理方程,$\Gamma^{-1}$的第一个元素是$1/c^2$。预处理把它换成$1/\beta^2$。这个$\beta$就是参考速度$V_r$。
+
+这样一换,伪时间特征值就变了。
+
+$$
+\lambda_\pm = \frac{U\left(1+\beta^2/c^2\right) \pm \sqrt{U^2\left(1-\beta^2/c^2\right)^2 + 4\beta^2}}{2},\qquad \lambda_0 = U
+$$
+
+$U$是流速,$c$是声速。$\beta=c$时$\lambda_\pm = U\pm c$,回到原来的声波。$\beta=U$时缩小为$\lambda_\pm \approx U(1\pm\sqrt5)/2$。最快波与最慢波之比从$c/U$降到约2.6。这就是预处理在无黏区域所做的事,[预处理Roe格式一文](/zh/posts/2026-12-02-preconditioned-roe-low-mach-pseudo-time/)有详细讨论。
+
+下面的模拟可以直接动手操作。左图把所有波数的$\Delta\tau\lambda$画在复平面上。落在虚线圆内即稳定,越贴近原点的点衰减越慢。
+
+<ViscousCutoffEigenLab />
+
+把网格雷诺数从100降到0.1。若$\beta$放在$U$附近,一部分蓝点会贴在原点上,估计迭代次数猛增。按下`Sweep β`,可以看到右侧曲线的最低点移到黄色$\nu/\Delta x$线附近。
+
+## 三个候选:声速、流速、黏性速度
+
+$\beta$的取法有三种。
+
+- **$\beta=c$**:等同于不做预处理。高速流动下这是对的。
+- **$\beta=|u|$**:当地流速(local inviscid velocity)。无黏低马赫流动的标准选择。
+- **$\beta=\nu/\Delta x$**:当地黏性速度(local viscous velocity),即黏性扩散穿过一个网格的速度。
+
+实际代码把三者合成一个公式。
+
+$$
+V_r = \min\!\left(c,\ \max\!\left(|u|,\ \frac{\nu}{\Delta x},\ \varepsilon\, u_{\mathrm{ref}}\right)\right)
+$$
+
+$\varepsilon u_{\mathrm{ref}}$是用户给定的下限,防止$V_r$在驻点处变为0。外层的$\min$保证$V_r$不超过声速。第二项的含义用网格雷诺数(cell Reynolds number)$Re_\Delta = |u|\Delta x/\nu$来看最清楚。只有在$Re_\Delta<1$的网格中,$\nu/\Delta x$才大于$|u|$。
+
+## 黏性主导时β = U为什么会崩
+
+暂时去掉对流,只看$p$–$u$这一对。对单个波数$k$,伪时间特征值是下面二次式的根。
+
+$$
+\lambda^2 + \nu k^2 \lambda + \beta^2 k^2 = 0
+$$
+
+判别式为负时,模态振荡并以$\nu k^2/2$衰减。判别式为正,即$\beta<\nu k/2$时,模态过阻尼(overdamped)。此时慢根变为$\lambda \approx -\beta^2/\nu$。
+
+问题在于这个慢根与$k$无关,始终很小。与此同时,伪时间步长被黏性限制卡住。
+
+$$
+\Delta\tau = \frac{\mathrm{CFL}}{\lambda_{\max}/\Delta x + 2\nu/\Delta x^2}
+$$
+
+迭代次数大致与$1/(\Delta\tau\,|\lambda|)$成正比。代入$\beta=U$得到$2\nu^2/(U^2\Delta x^2) = 2/Re_\Delta^2$。网格雷诺数越小,情况按平方恶化。压力波被黏性闷住,无法传递信息。
+
+把$\beta$提高到$\nu/\Delta x$,最低模态也落在临界阻尼附近。因为压力波速度与黏性扩散速度变成同一量级。
+
+## 对比矩阵:三种选择在各区域的表现
+
+| | $Re_\Delta \gg 1$(对流主导) | $Re_\Delta \sim 1$ | $Re_\Delta \ll 1$(黏性主导) |
+|---|---|---|---|
+| $\beta = c$ | 声波卡住$\Delta\tau$,慢 | 慢 | 黏性限制主导,没问题 |
+| $\beta = U$ | 特征值比2.6,快 | 一般 | 过阻尼,崩溃 |
+| $\beta = \min(c,\max(U,\nu/\Delta x))$ | 与$\beta=U$相同 | 一般 | 接近$\beta=c$,稳定 |
+
+关键在最后一行。截断参考速度会在每个区域自动选出更好的一方。
+
+## 代码:用伪时间把一个热源推进到定常
+
+在长度为1的一维管道中放40个网格。在$x=0.3$处放置动量和热源项,从零出发,用伪时间推进直到残差下降到$10^{-6}$倍。对流采用以预处理矩阵$|\Gamma A|$迎风化的Roe型耗散。边界上把虚网格设为0,只固定进入的特征。
+
+```python
+import numpy as np
+
+N = 40                 # 网格数
+dx = 1.0 / N
+x = (np.arange(N) + 0.5) * dx
+c, U = 1.0, 0.05       # 声速、流速 (M = 0.05)
+CFL = 0.8
+src = np.exp(-((x - 0.3) / 0.08) ** 2)   # 动量与热源项
+
+def precond_jacobian(beta):
+    # Γ A : 把压力方程中的 1/c² 换成 1/β² 的伪时间雅可比矩阵
+    return np.array([[beta**2 * U / c**2, beta**2, 0.0],
+                     [1.0, U, 0.0],
+                     [0.0, 0.0, U]])
+
+def abs_matrix(M):
+    lam, R = np.linalg.eig(M)
+    return (R @ np.diag(np.abs(lam)) @ np.linalg.inv(R)).real, np.abs(lam).max()
+
+def pseudo_march(beta, nu, tol=1e-6, max_it=60000):
+    M = precond_jacobian(beta)
+    Mabs, lam_max = abs_matrix(M)
+    V = np.diag([0.0, nu, nu])          # Pr = 1: ν = α
+    dtau = CFL / (lam_max / dx + 2 * nu / dx**2)
+    S = np.zeros((3, N)); S[1] = src; S[2] = src
+    q = np.zeros((3, N))
+    r0 = None
+    for it in range(1, max_it + 1):
+        g = np.pad(q, ((0, 0), (1, 1)))           # 虚网格 = 0 (只固定进入的特征)
+        d1 = (g[:, 2:] - g[:, :-2]) / (2 * dx)
+        d2 = (g[:, 2:] - 2 * q + g[:, :-2]) / dx**2
+        G = np.diag([beta**2, 1.0, 1.0])
+        R = -M @ d1 + 0.5 * dx * Mabs @ d2 + V @ d2 + G @ S
+        r = np.sqrt((R**2).mean())
+        r0 = r0 or r
+        if r / r0 < tol:
+            return it, dtau
+        q += dtau * R
+    return max_it, dtau
+
+print(f"N={N}, M={U/c}, CFL={CFL}, tol=1e-6")
+print(f"{'Re_cell':>8} | {'beta=c':>8} | {'beta=U':>8} | {'beta=min(c,max(U,nu/dx))':>18}")
+for re in [100.0, 10.0, 1.0, 0.3, 0.1, 0.03, 0.01]:
+    nu = U * dx / re
+    a = pseudo_march(c, nu)[0]
+    b = pseudo_march(U, nu)[0]
+    cc = pseudo_march(min(c, max(U, nu / dx)), nu)[0]
+    fmt = lambda n: f"{n}+" if n >= 60000 else str(n)
+    print(f"{re:8.2f} | {fmt(a):>8} | {fmt(b):>8} | {fmt(cc):>18}")
+```
+
+```text
+N=40, M=0.05, CFL=0.8, tol=1e-6
+ Re_cell |   beta=c |   beta=U | beta=min(c,max(U,nu/dx))
+  100.00 |     1692 |      244 |                244
+   10.00 |     1837 |      436 |                436
+    1.00 |     3104 |     1605 |               1605
+    0.30 |     5767 |     5289 |               2195
+    0.10 |     7967 |    20272 |               5951
+    0.03 |     6866 |   60000+ |               6866
+    0.01 |     9160 |   60000+ |               9160
+```
+
+在浏览器里直接运行上面的代码。三种$\beta$同时求解同一个问题。
+
+<CellReynoldsCutoffRace />
+
+把`Cell Re`从100调到0.1再按Play。绿色($\beta=U$)残差曲线趋于平坦时,蓝色先跑完。把Mach降到0.01,高$Re_\Delta$区域中红色($\beta=c$)与其他两者的差距会进一步拉大。
+
+## 读表:244、20272,还有6866
+
+**244.** $Re_\Delta=100$时,$\beta=U$把1,692次降到244次,约6.9倍。没有降到$c/U=20$倍,是因为伪时间推进还受限于熵波从热源下游流出所需的时间。
+
+**20272.** $Re_\Delta=0.1$时,$\beta=U$需要20,272次。是无预处理7,967次的2.5倍,是截断方案5,951次的3.4倍。$Re_\Delta$从0.3降到0.1时增加了3.8倍。前面的$2/Re_\Delta^2$估计是$Re_\Delta\to0$时的渐近线。从0.03起就超过了6万次的上限。
+
+**6866.** $Re_\Delta=0.03$时$\nu/\Delta x = 1.67 > c$。$\min$把$\beta$截到$c$,所以截断方案一列与$\beta=c$一列相同。在这一区域,关掉预处理才是正确答案。如果只用$\max$而去掉$\min$,反而增加到7,981次。
+
+截断方案在每一行都是最快或并列最快。但在$Re_\Delta \ll 1$时,它在6,000~9,000次触底。这个底是显式伪时间求解扩散问题的$O(N^2)$代价,预处理无法消除。
+
+## 实际代码中$V_r$公式的其余部分
+
+实际可压缩求解器的预处理矩阵(Weiss–Smith形式)并不只替换$1/\beta^2$一项。密度对压力和温度的导数等其他热力学导出项,也一并换成"人工物性"。Choi–Merkle一系的论文从低速、低雷诺数下的扰动耗散分析中推导出这些人工物性,其结果就是上面的$V_r$公式。
+
+对于非理想气体状态方程,会采用保留$\rho_p$等项原样的变体。也有报告称这对理想气体同样有益。非定常计算中,$V_r$还要再加上由物理时间步长给出的下限$\Delta x/\Delta t$。在双时间循环中去掉这个下限会怎样,见[把定常预处理放进双时间步的实验](/zh/posts/2026-10-30-dual-time-steady-preconditioner-inner-iterations/)。
+
+近壁网格的$\Delta x$小,$|u|$也小,因此是最先出现$Re_\Delta<1$的地方。即使是高雷诺数外流,壁面第一层网格也会启用黏性参考速度。
+
+## 这个一维模型省略了什么
+
+- 没有密度–能量耦合。省略了完整Weiss–Smith矩阵中的$\theta$项和温度导数。
+- 均匀网格、常系数。实际代码中每个网格的$V_r$和$\Delta\tau$都不同(当地时间步长)。
+- 只用了显式欧拉伪时间。换成LU-SGS或多重网格,触底代价会变,但$\beta$的最优位置由同样的逻辑决定。
+- 网格雷诺数截断的系数取1。有些代码会给$\nu/\Delta x$乘一个常数,或改用Peclet数判据。
+
+## 只在近壁网格停滞时,先查这一行
+
+如果预处理求解器的残差只在加密边界层网格后才停滞,先打开$V_r$公式。若只有`max(|u|, eps*u_ref)`而没有`nu/dx`,你正在重现本文的$\beta=U$一列。补上这一项,同时确认外层有`min(c, ...)`。块预处理器的其他陷阱整理在[块预处理器一文](/zh/posts/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/)中。

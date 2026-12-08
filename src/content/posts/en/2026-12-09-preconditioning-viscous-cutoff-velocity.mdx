@@ -1,0 +1,194 @@
+---
+title: "Turning On Preconditioning Made It 2.5x Slower — Why Cell Reynolds Number 0.1 Needs the Viscous Velocity ν/Δx"
+date: 2026-12-09
+description: "If the low-Mach preconditioner's reference velocity uses only the flow speed, convergence collapses in viscous-dominated cells. One ν/Δx floor fixes it; here is the eigenvalue reason and a 1D test."
+tags: ["Preconditioning", "Low-Mach", "Viscosity", "Compressible", "Cell-Reynolds"]
+locale: en
+slug: 2026-12-09-preconditioning-viscous-cutoff-velocity
+takeaway: "The reference velocity Vr must be the larger of the flow speed |u| and the viscous velocity ν/Δx. Using |u| alone in cells with cell Reynolds number below 1 makes preconditioning slow convergence down instead of speeding it up."
+draft: false
+---
+import { ViscousCutoffEigenLab } from '@/components/post-viz/2026-12-09-preconditioning-viscous-cutoff-velocity/ViscousCutoffEigenLab'
+import { CellReynoldsCutoffRace } from '@/components/post-viz/2026-12-09-preconditioning-viscous-cutoff-velocity/CellReynoldsCutoffRace'
+
+## The day preconditioning made things worse
+
+I switched on low-Mach preconditioning for a Mach 0.05 flow. The iteration count dropped from 1,692 to 244. So far, textbook behavior.
+
+Then I refined the grid with the same code until viscosity dominated. Now the preconditioned run took 20,272 iterations. The unpreconditioned run took 7,967. Preconditioning was 2.5x slower. Refine further and it did not converge within 60,000 iterations at all.
+
+This post traces the cause. The culprit is a single line inside the preconditioning matrix: the **reference velocity** $V_r$. By the end you will know why the $V_r$ formula carries a $\nu/\Delta x$ term and what breaks, and where, if you drop it.
+
+## One reference velocity sets three eigenvalues
+
+Take a linear 1D low-Mach model. Density is fixed at 1, leaving pressure $p$, velocity $u$, and temperature $T$. We march in pseudo-time $\tau$ to steady state.
+
+$$
+\Gamma^{-1}\frac{\partial q}{\partial \tau} + A\frac{\partial q}{\partial x} = V\frac{\partial^2 q}{\partial x^2} + S,\qquad
+\Gamma^{-1} = \mathrm{diag}\!\left(\frac{1}{\beta^2},\,1,\,1\right)
+$$
+
+Here $q=(p,u,T)$, $A$ is the convective Jacobian, $V=\mathrm{diag}(0,\nu,\nu)$ holds viscosity and thermal diffusion, and $S$ is a source. In the physical equations the first entry of $\Gamma^{-1}$ is $1/c^2$. Preconditioning replaces it with $1/\beta^2$. That $\beta$ is the reference velocity $V_r$.
+
+The swap changes the pseudo-time eigenvalues.
+
+$$
+\lambda_\pm = \frac{U\left(1+\beta^2/c^2\right) \pm \sqrt{U^2\left(1-\beta^2/c^2\right)^2 + 4\beta^2}}{2},\qquad \lambda_0 = U
+$$
+
+$U$ is the flow speed and $c$ the speed of sound. With $\beta=c$ you get $\lambda_\pm = U\pm c$, the original acoustic waves. With $\beta=U$ they shrink to $\lambda_\pm \approx U(1\pm\sqrt5)/2$. The ratio of fastest to slowest wave drops from $c/U$ to about 2.6. That is what preconditioning does in inviscid regions; the [preconditioned Roe post](/en/posts/2026-12-02-preconditioned-roe-low-mach-pseudo-time/) covers it in detail.
+
+Try it in the simulation below. The left panel plots $\Delta\tau\lambda$ for every wavenumber in the complex plane. Points inside the dashed circle are stable, and points hugging the origin decay slowest.
+
+<ViscousCutoffEigenLab />
+
+Drop the cell Reynolds number from 100 to 0.1. With $\beta$ near $U$, some blue points stick to the origin and the iteration estimate shoots up. Hit `Sweep β` and watch the minimum of the right-hand curve move to the yellow $\nu/\Delta x$ line.
+
+## Three candidates: sound speed, flow speed, viscous speed
+
+There are three ways to pick $\beta$.
+
+- **$\beta=c$**: same as no preconditioning. Correct for high-speed flow.
+- **$\beta=|u|$**: the local inviscid velocity. The standard choice for inviscid low-Mach flow.
+- **$\beta=\nu/\Delta x$**: the local viscous velocity, the speed at which viscous diffusion crosses one cell.
+
+Production codes fold all three into one formula.
+
+$$
+V_r = \min\!\left(c,\ \max\!\left(|u|,\ \frac{\nu}{\Delta x},\ \varepsilon\, u_{\mathrm{ref}}\right)\right)
+$$
+
+$\varepsilon u_{\mathrm{ref}}$ is a user floor that keeps $V_r$ from hitting zero at stagnation points. The outer $\min$ keeps $V_r$ below the sound speed. The second term is easiest to read through the cell Reynolds number $Re_\Delta = |u|\Delta x/\nu$. Only in cells with $Re_\Delta<1$ does $\nu/\Delta x$ exceed $|u|$.
+
+## Why β = U breaks when viscosity dominates
+
+Drop convection for a moment and look at the $p$–$u$ pair. For one wavenumber $k$, the pseudo-time eigenvalues are roots of this quadratic.
+
+$$
+\lambda^2 + \nu k^2 \lambda + \beta^2 k^2 = 0
+$$
+
+If the discriminant is negative, the mode oscillates and decays at $\nu k^2/2$. If it is positive, meaning $\beta<\nu k/2$, the mode is overdamped. The slow root then becomes $\lambda \approx -\beta^2/\nu$.
+
+The trouble is that this slow root is small no matter what $k$ is. Meanwhile the pseudo-time step is pinned by the viscous limit.
+
+$$
+\Delta\tau = \frac{\mathrm{CFL}}{\lambda_{\max}/\Delta x + 2\nu/\Delta x^2}
+$$
+
+Iterations scale roughly as $1/(\Delta\tau\,|\lambda|)$. Plug in $\beta=U$ and you get $2\nu^2/(U^2\Delta x^2) = 2/Re_\Delta^2$. It gets quadratically worse as the cell Reynolds number shrinks. The pressure waves are smothered by viscosity and stop carrying information.
+
+Raise $\beta$ to $\nu/\Delta x$ and even the lowest mode sits near critical damping. The pressure-wave speed and the viscous diffusion speed are now the same size.
+
+## Comparison matrix: what each choice does in each regime
+
+| | $Re_\Delta \gg 1$ (convection-dominated) | $Re_\Delta \sim 1$ | $Re_\Delta \ll 1$ (viscous-dominated) |
+|---|---|---|---|
+| $\beta = c$ | acoustics pin $\Delta\tau$, slow | slow | viscous limit dominates, fine |
+| $\beta = U$ | eigenvalue ratio 2.6, fast | moderate | overdamped, collapses |
+| $\beta = \min(c,\max(U,\nu/\Delta x))$ | same as $\beta=U$ | moderate | close to $\beta=c$, stable |
+
+The last row is the point. The cutoff reference velocity picks the better option in each regime automatically.
+
+## Code: marching one heat source to steady state in pseudo-time
+
+A 1D duct of length 1 gets 40 cells. A momentum and heat source sits at $x=0.3$. Starting from zero, we march in pseudo-time until the residual drops by $10^{-6}$. Convection uses Roe-type dissipation upwinded with the preconditioned matrix $|\Gamma A|$. Ghost cells are set to zero so only incoming characteristics are fixed.
+
+```python
+import numpy as np
+
+N = 40                 # number of cells
+dx = 1.0 / N
+x = (np.arange(N) + 0.5) * dx
+c, U = 1.0, 0.05       # sound speed, flow speed (M = 0.05)
+CFL = 0.8
+src = np.exp(-((x - 0.3) / 0.08) ** 2)   # momentum and heat source
+
+def precond_jacobian(beta):
+    # Γ A: pseudo-time Jacobian with 1/c² in the pressure equation replaced by 1/β²
+    return np.array([[beta**2 * U / c**2, beta**2, 0.0],
+                     [1.0, U, 0.0],
+                     [0.0, 0.0, U]])
+
+def abs_matrix(M):
+    lam, R = np.linalg.eig(M)
+    return (R @ np.diag(np.abs(lam)) @ np.linalg.inv(R)).real, np.abs(lam).max()
+
+def pseudo_march(beta, nu, tol=1e-6, max_it=60000):
+    M = precond_jacobian(beta)
+    Mabs, lam_max = abs_matrix(M)
+    V = np.diag([0.0, nu, nu])          # Pr = 1: ν = α
+    dtau = CFL / (lam_max / dx + 2 * nu / dx**2)
+    S = np.zeros((3, N)); S[1] = src; S[2] = src
+    q = np.zeros((3, N))
+    r0 = None
+    for it in range(1, max_it + 1):
+        g = np.pad(q, ((0, 0), (1, 1)))           # ghost cells = 0 (fixes incoming characteristics only)
+        d1 = (g[:, 2:] - g[:, :-2]) / (2 * dx)
+        d2 = (g[:, 2:] - 2 * q + g[:, :-2]) / dx**2
+        G = np.diag([beta**2, 1.0, 1.0])
+        R = -M @ d1 + 0.5 * dx * Mabs @ d2 + V @ d2 + G @ S
+        r = np.sqrt((R**2).mean())
+        r0 = r0 or r
+        if r / r0 < tol:
+            return it, dtau
+        q += dtau * R
+    return max_it, dtau
+
+print(f"N={N}, M={U/c}, CFL={CFL}, tol=1e-6")
+print(f"{'Re_cell':>8} | {'beta=c':>8} | {'beta=U':>8} | {'beta=min(c,max(U,nu/dx))':>18}")
+for re in [100.0, 10.0, 1.0, 0.3, 0.1, 0.03, 0.01]:
+    nu = U * dx / re
+    a = pseudo_march(c, nu)[0]
+    b = pseudo_march(U, nu)[0]
+    cc = pseudo_march(min(c, max(U, nu / dx)), nu)[0]
+    fmt = lambda n: f"{n}+" if n >= 60000 else str(n)
+    print(f"{re:8.2f} | {fmt(a):>8} | {fmt(b):>8} | {fmt(cc):>18}")
+```
+
+```text
+N=40, M=0.05, CFL=0.8, tol=1e-6
+ Re_cell |   beta=c |   beta=U | beta=min(c,max(U,nu/dx))
+  100.00 |     1692 |      244 |                244
+   10.00 |     1837 |      436 |                436
+    1.00 |     3104 |     1605 |               1605
+    0.30 |     5767 |     5289 |               2195
+    0.10 |     7967 |    20272 |               5951
+    0.03 |     6866 |   60000+ |               6866
+    0.01 |     9160 |   60000+ |               9160
+```
+
+Run the code above right in your browser. All three $\beta$ choices solve the same problem side by side.
+
+<CellReynoldsCutoffRace />
+
+Move `Cell Re` from 100 to 0.1 and press Play. While the green ($\beta=U$) residual curve flattens out, blue finishes first. Lower Mach to 0.01 and the gap between red ($\beta=c$) and the others widens in the high-$Re_\Delta$ regime.
+
+## Reading the table: 244, 20272, and 6866
+
+**244.** At $Re_\Delta=100$, $\beta=U$ cut 1,692 iterations to 244, about 6.9x. It does not shrink by the full $c/U=20$ because the march is also bound by the time it takes the entropy wave to exit downstream of the source.
+
+**20272.** At $Re_\Delta=0.1$, $\beta=U$ needed 20,272 iterations. That is 2.5x the unpreconditioned 7,967 and 3.4x the cutoff's 5,951. Going from $Re_\Delta=0.3$ to 0.1 multiplied it by 3.8. The $2/Re_\Delta^2$ estimate above is the asymptote as $Re_\Delta\to0$. From 0.03 on it blew past the 60,000 cap.
+
+**6866.** At $Re_\Delta=0.03$, $\nu/\Delta x = 1.67 > c$. The $\min$ clips $\beta$ to $c$, so the cutoff column equals the β=c column. Here, turning preconditioning off is the right answer. Keeping only the $\max$ and dropping the $\min$ actually raised the count to 7,981.
+
+The cutoff is fastest or tied in every row. But at $Re_\Delta \ll 1$ it bottoms out at 6,000–9,000. That floor is the $O(N^2)$ cost of explicit pseudo-time on a diffusion problem. Preconditioning cannot remove it.
+
+## The rest of the $V_r$ formula in real codes
+
+A real compressible solver's preconditioner (the Weiss–Smith form) does not just swap the $1/\beta^2$ entry. It also replaces other thermodynamic derivatives, such as the pressure and temperature derivatives of density, with "artificial properties." Papers in the Choi–Merkle line derive these from a perturbation analysis of dissipation at low speed and low Reynolds number. The result is the $V_r$ formula above.
+
+For non-ideal equations of state, a variant leaves terms like $\rho_p$ as they are. Some report a benefit even for ideal gases. Unsteady runs add a physical-time floor $\Delta x/\Delta t$ to $V_r$. What happens without it in a dual-time loop is covered in the [steady preconditioner in dual time experiment](/en/posts/2026-10-30-dual-time-steady-preconditioner-inner-iterations/).
+
+Near-wall cells have small $\Delta x$ and small $|u|$. That makes them the first place $Re_\Delta<1$ shows up. Even in a high-Reynolds external flow, the viscous reference velocity switches on in the first cell off the wall.
+
+## What this 1D model leaves out
+
+- No density–energy coupling. The $\theta$ term and temperature derivatives of the full Weiss–Smith matrix are dropped.
+- Uniform grid and constant coefficients. Real codes vary $V_r$ and $\Delta\tau$ cell by cell (local time stepping).
+- Explicit Euler pseudo-time only. LU-SGS or multigrid change the floor cost, but the optimal $\beta$ follows the same logic.
+- A coefficient of 1 on the cell Reynolds cutoff. Some codes scale $\nu/\Delta x$ by a constant or use a Peclet-number criterion.
+
+## When residuals stall only near the wall, check this line first
+
+If a preconditioned solver's residual stalls only after you cluster the boundary-layer grid, open the $V_r$ formula. If it has `max(|u|, eps*u_ref)` and no `nu/dx`, you are reproducing this post's β=U column. Add the term, and check that an outer `min(c, ...)` is there too. Other block-preconditioner pitfalls are collected in the [block preconditioner post](/en/posts/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/).

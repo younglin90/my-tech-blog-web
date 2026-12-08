@@ -1,0 +1,194 @@
+---
+title: "前処理をオンにしたら2.5倍遅くなった — セルレイノルズ数0.1で必要な粘性基準速度ν/Δx"
+date: 2026-12-09
+description: "低マッハ前処理の基準速度を流速だけで決めると、粘性支配のセルで収束が崩れます。ν/Δxの下限ひとつで解決できる理由を固有値と1D実験で示します。"
+tags: ["Preconditioning", "Low-Mach", "Viscosity", "Compressible", "Cell-Reynolds"]
+locale: ja
+slug: 2026-12-09-preconditioning-viscous-cutoff-velocity
+takeaway: "基準速度Vrは流速|u|と粘性速度ν/Δxの大きい方を使う必要があります。セルレイノルズ数が1未満のセルで流速だけを使うと、前処理はかえって収束を遅らせます。"
+draft: false
+---
+import { ViscousCutoffEigenLab } from '@/components/post-viz/2026-12-09-preconditioning-viscous-cutoff-velocity/ViscousCutoffEigenLab'
+import { CellReynoldsCutoffRace } from '@/components/post-viz/2026-12-09-preconditioning-viscous-cutoff-velocity/CellReynoldsCutoffRace'
+
+## 前処理がかえって収束を遅らせた日
+
+マッハ0.05の流れに低マッハ前処理(preconditioning)を入れました。反復回数は1,692回から244回に減りました。ここまでは教科書どおりです。
+
+同じコードで格子を細かくし、粘性が支配する領域を解きました。今度は前処理を入れた側が20,272回かかりました。入れない側は7,967回です。前処理ありの方が2.5倍遅かったのです。さらに細かくすると、6万回以内に収束すらしませんでした。
+
+この記事はその原因を扱います。犯人は前処理行列の中の**基準速度**(reference velocity, $V_r$)の一行です。読み終えると、$V_r$の式になぜ$\nu/\Delta x$の項が付くのか、外すとどのセルで何が崩れるのかを説明できるようになります。
+
+## ひとつの基準速度が三つの固有値を決める
+
+1Dの低マッハ線形モデルを使います。密度は1に固定し、圧力$p$、速度$u$、温度$T$だけを残します。擬似時間$\tau$で定常解まで進めます。
+
+$$
+\Gamma^{-1}\frac{\partial q}{\partial \tau} + A\frac{\partial q}{\partial x} = V\frac{\partial^2 q}{\partial x^2} + S,\qquad
+\Gamma^{-1} = \mathrm{diag}\!\left(\frac{1}{\beta^2},\,1,\,1\right)
+$$
+
+$q=(p,u,T)$、$A$は対流ヤコビアン、$V=\mathrm{diag}(0,\nu,\nu)$は粘性と熱拡散、$S$は生成項です。物理方程式なら$\Gamma^{-1}$の第1成分は$1/c^2$です。前処理はそれを$1/\beta^2$に置き換えます。この$\beta$が基準速度$V_r$です。
+
+置き換えると擬似時間の固有値が変わります。
+
+$$
+\lambda_\pm = \frac{U\left(1+\beta^2/c^2\right) \pm \sqrt{U^2\left(1-\beta^2/c^2\right)^2 + 4\beta^2}}{2},\qquad \lambda_0 = U
+$$
+
+$U$は流速、$c$は音速です。$\beta=c$なら$\lambda_\pm = U\pm c$となり、元の音波に戻ります。$\beta=U$なら$\lambda_\pm \approx U(1\pm\sqrt5)/2$に縮みます。最速波と最遅波の比が$c/U$から約2.6に下がります。これが非粘性領域で前処理が果たす役割です。詳しくは[前処理Roeスキームの記事](/ja/posts/2026-12-02-preconditioned-roe-low-mach-pseudo-time/)で扱いました。
+
+下のシミュレーションで実際に操作してみましょう。左側はすべての波数の$\Delta\tau\lambda$を複素平面にプロットしたものです。点線の円の内側なら安定で、原点に近い点ほどゆっくり減衰します。
+
+<ViscousCutoffEigenLab />
+
+セルレイノルズ数を100から0.1に下げてみてください。$\beta$を$U$付近に置くと、青い点の一部が原点に張り付き、推定反復回数が跳ね上がります。`Sweep β`を押すと、右の曲線の最小点が黄色の$\nu/\Delta x$線の近くへ移るのが見えます。
+
+## 三つの候補:音速、流速、粘性速度
+
+$\beta$の選び方は三通りあります。
+
+- **$\beta=c$**:前処理なしと同じです。高速流ではこれが正解です。
+- **$\beta=|u|$**:局所流速(local inviscid velocity)。非粘性低マッハ流の標準的な選択です。
+- **$\beta=\nu/\Delta x$**:局所粘性速度(local viscous velocity)。粘性拡散が1セルを横切る速さです。
+
+実際のコードは三つを一つの式にまとめます。
+
+$$
+V_r = \min\!\left(c,\ \max\!\left(|u|,\ \frac{\nu}{\Delta x},\ \varepsilon\, u_{\mathrm{ref}}\right)\right)
+$$
+
+$\varepsilon u_{\mathrm{ref}}$は、よどみ点で$V_r$が0にならないようにするユーザー指定の下限です。外側の$\min$は$V_r$が音速を超えないようにします。第2項の意味はセルレイノルズ数(cell Reynolds number)$Re_\Delta = |u|\Delta x/\nu$で見ると分かりやすいです。$Re_\Delta<1$のセルでだけ$\nu/\Delta x$が$|u|$より大きくなります。
+
+## 粘性が支配するとβ = Uはなぜ壊れるのか
+
+対流をいったん外し、$p$–$u$の組だけを見ます。波数$k$ひとつについて、擬似時間固有値は次の2次式の根です。
+
+$$
+\lambda^2 + \nu k^2 \lambda + \beta^2 k^2 = 0
+$$
+
+判別式が負なら振動しながら$\nu k^2/2$で減衰します。正、つまり$\beta<\nu k/2$なら過減衰(overdamped)です。このとき遅い根は$\lambda \approx -\beta^2/\nu$になります。
+
+問題は、この遅い根が$k$に関係なく小さいことです。一方、擬似時間刻みは粘性の制限に縛られます。
+
+$$
+\Delta\tau = \frac{\mathrm{CFL}}{\lambda_{\max}/\Delta x + 2\nu/\Delta x^2}
+$$
+
+反復回数はおおよそ$1/(\Delta\tau\,|\lambda|)$に比例します。$\beta=U$を入れると$2\nu^2/(U^2\Delta x^2) = 2/Re_\Delta^2$になります。セルレイノルズ数が小さいほど2乗で悪化します。圧力波が粘性に窒息し、情報を運べなくなるのです。
+
+$\beta=\nu/\Delta x$に上げると、最も低いモードも臨界減衰の近くに来ます。圧力波の速さと粘性拡散の速さが同じ大きさになるからです。
+
+## 比較マトリクス:三つの選択が各領域で何をするか
+
+| | $Re_\Delta \gg 1$(対流支配) | $Re_\Delta \sim 1$ | $Re_\Delta \ll 1$(粘性支配) |
+|---|---|---|---|
+| $\beta = c$ | 音波が$\Delta\tau$を縛り、遅い | 遅い | 粘性制限が支配、問題なし |
+| $\beta = U$ | 固有値比2.6、速い | 普通 | 過減衰、崩壊 |
+| $\beta = \min(c,\max(U,\nu/\Delta x))$ | $\beta=U$と同じ | 普通 | $\beta=c$に近く、安定 |
+
+要点は最後の行です。カットオフ基準速度は、各領域でよい方を自動で選びます。
+
+## コード:熱源ひとつを擬似時間で定常状態まで進める
+
+長さ1の1Dダクトにセルを40個置きます。$x=0.3$に運動量と熱の生成項を置き、ゼロから出発して残差が$10^{-6}$倍になるまで擬似時間で進めます。対流には前処理行列$|\Gamma A|$で風上化したRoe型散逸を使います。境界ではゴーストセルを0にし、入ってくる特性だけを固定します。
+
+```python
+import numpy as np
+
+N = 40                 # セル数
+dx = 1.0 / N
+x = (np.arange(N) + 0.5) * dx
+c, U = 1.0, 0.05       # 音速、流速 (M = 0.05)
+CFL = 0.8
+src = np.exp(-((x - 0.3) / 0.08) ** 2)   # 運動量・熱の生成項
+
+def precond_jacobian(beta):
+    # Γ A : 圧力方程式の 1/c² を 1/β² に置き換えた擬似時間ヤコビアン
+    return np.array([[beta**2 * U / c**2, beta**2, 0.0],
+                     [1.0, U, 0.0],
+                     [0.0, 0.0, U]])
+
+def abs_matrix(M):
+    lam, R = np.linalg.eig(M)
+    return (R @ np.diag(np.abs(lam)) @ np.linalg.inv(R)).real, np.abs(lam).max()
+
+def pseudo_march(beta, nu, tol=1e-6, max_it=60000):
+    M = precond_jacobian(beta)
+    Mabs, lam_max = abs_matrix(M)
+    V = np.diag([0.0, nu, nu])          # Pr = 1: ν = α
+    dtau = CFL / (lam_max / dx + 2 * nu / dx**2)
+    S = np.zeros((3, N)); S[1] = src; S[2] = src
+    q = np.zeros((3, N))
+    r0 = None
+    for it in range(1, max_it + 1):
+        g = np.pad(q, ((0, 0), (1, 1)))           # ゴーストセル = 0 (入ってくる特性だけを固定)
+        d1 = (g[:, 2:] - g[:, :-2]) / (2 * dx)
+        d2 = (g[:, 2:] - 2 * q + g[:, :-2]) / dx**2
+        G = np.diag([beta**2, 1.0, 1.0])
+        R = -M @ d1 + 0.5 * dx * Mabs @ d2 + V @ d2 + G @ S
+        r = np.sqrt((R**2).mean())
+        r0 = r0 or r
+        if r / r0 < tol:
+            return it, dtau
+        q += dtau * R
+    return max_it, dtau
+
+print(f"N={N}, M={U/c}, CFL={CFL}, tol=1e-6")
+print(f"{'Re_cell':>8} | {'beta=c':>8} | {'beta=U':>8} | {'beta=min(c,max(U,nu/dx))':>18}")
+for re in [100.0, 10.0, 1.0, 0.3, 0.1, 0.03, 0.01]:
+    nu = U * dx / re
+    a = pseudo_march(c, nu)[0]
+    b = pseudo_march(U, nu)[0]
+    cc = pseudo_march(min(c, max(U, nu / dx)), nu)[0]
+    fmt = lambda n: f"{n}+" if n >= 60000 else str(n)
+    print(f"{re:8.2f} | {fmt(a):>8} | {fmt(b):>8} | {fmt(cc):>18}")
+```
+
+```text
+N=40, M=0.05, CFL=0.8, tol=1e-6
+ Re_cell |   beta=c |   beta=U | beta=min(c,max(U,nu/dx))
+  100.00 |     1692 |      244 |                244
+   10.00 |     1837 |      436 |                436
+    1.00 |     3104 |     1605 |               1605
+    0.30 |     5767 |     5289 |               2195
+    0.10 |     7967 |    20272 |               5951
+    0.03 |     6866 |   60000+ |               6866
+    0.01 |     9160 |   60000+ |               9160
+```
+
+上のコードをブラウザで直接動かしてみましょう。三つの$\beta$が同じ問題を同時に解きます。
+
+<CellReynoldsCutoffRace />
+
+`Cell Re`を100から0.1に動かしてPlayを押してください。緑($\beta=U$)の残差曲線が寝ていく間に、青が先に終わります。Machを0.01に下げると、高$Re_\Delta$側で赤($\beta=c$)と他との差がさらに開きます。
+
+## 表を読む:244、20272、そして6866
+
+**244.** $Re_\Delta=100$で$\beta=U$は1,692回を244回に減らしました。約6.9倍です。$c/U=20$倍まで減らないのは、熱源の下流へエントロピー波が抜ける時間にも擬似時間進行が縛られるためです。
+
+**20272.** $Re_\Delta=0.1$で$\beta=U$は20,272回でした。前処理なしの7,967回の2.5倍、カットオフの5,951回の3.4倍です。$Re_\Delta$を0.3から0.1にすると3.8倍に増えました。先ほどの$2/Re_\Delta^2$の見積もりは$Re_\Delta\to0$の漸近線です。0.03からは上限の6万回を超えました。
+
+**6866.** $Re_\Delta=0.03$では$\nu/\Delta x = 1.67 > c$です。$\min$が$\beta$を$c$で切るので、カットオフの列は$\beta=c$の列と同じになります。この領域では前処理を切るのが正解です。$\max$だけを使って$\min$を外すと、7,981回とかえって増えました。
+
+カットオフはどの行でも最速か同率です。ただし$Re_\Delta \ll 1$では6,000~9,000回で底を打ちます。この底は、陽的擬似時間が拡散問題に払う$O(N^2)$のコストです。前処理では消せません。
+
+## 実際のコードで$V_r$の式に付く残りの項
+
+実際の圧縮性ソルバーの前処理行列(Weiss–Smith形)は、$1/\beta^2$の一成分だけを置き換えるわけではありません。密度の圧力・温度微分など、他の熱力学的な導出項も「人工物性」に置き換えます。Choi–Merkle系の論文は、この人工物性を低速・低レイノルズ数での摂動散逸の解析から導いています。その結果が上の$V_r$の式です。
+
+理想気体以外の状態方程式では、$\rho_p$のような項をそのまま残す変形を使います。理想気体でも利点があるという報告があります。非定常計算では、$V_r$に物理時間刻みによる下限$\Delta x/\Delta t$がさらに加わります。二重時間ループでその下限を外すとどうなるかは、[定常用前処理を二重時間に入れた実験](/ja/posts/2026-10-30-dual-time-steady-preconditioner-inner-iterations/)で扱いました。
+
+壁近くのセルは$\Delta x$が小さく、$|u|$も小さいです。そのため$Re_\Delta<1$が最初に現れる場所です。高レイノルズ数の外部流でも、壁の第1セルでは粘性基準速度が効き始めます。
+
+## この1Dモデルが省いたもの
+
+- 密度とエネルギーの連成がありません。実際のWeiss–Smith行列の$\theta$項と温度微分は省略しました。
+- 一様格子・定数係数です。実際のコードではセルごとに$V_r$と$\Delta\tau$が異なります(局所時間刻み)。
+- 陽的オイラー擬似時間だけを使いました。LU-SGSやマルチグリッドでは底のコストが変わりますが、$\beta$の最適位置は同じ論理で決まります。
+- セルレイノルズ数のカットオフに係数1を使いました。コードによっては$\nu/\Delta x$に定数を掛けたり、Peclet数基準を使ったりします。
+
+## 壁近くのセルで反復が止まったら、まず見る一行
+
+前処理ソルバーの残差が、境界層格子を細かくしたあとにだけ停滞するなら、まず$V_r$の式を開きます。`max(|u|, eps*u_ref)`だけで`nu/dx`がなければ、この記事の$\beta=U$列をそのまま再現しています。一項を加え、外側に`min(c, ...)`があるかも確認しましょう。ブロック前処理の他の落とし穴は[ブロック前処理の記事](/ja/posts/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/)にまとめました。
