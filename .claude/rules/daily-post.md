@@ -15,6 +15,14 @@ paths:
 `scripts/prompts/`)은 2026-10-01에 전부 삭제했다.
 탐색·검증은 아래 스크립트로만. ad-hoc bash 왕복으로 같은 정보를 다시 캐지 않는다.
 
+## 편집 우선순위 — AdSense 심사 준비
+
+새 글의 양보다 기존 글의 정확성·독창성·재현성이 우선이다. `docs/editorial-audit.md`의 미검토 항목을 먼저 처리한다. 글감을 늘리는 대신 실제 독자의 문제를 해결하는 독립적인 수치 실험과 원 출처 확인에 시간을 쓴다. 심사 준비 기간에는 기존 글 정정을 우선하고, 의미 있는 개선과 검증이 끝나지 않으면 그날 신규 발행은 건너뛴다. 날짜만 바꾸거나 형식만 늘리는 작업은 수정으로 세지 않는다.
+- 논문 인용 수치, 교육용 근사, 직접 실행 결과를 명확히 구분. 원문 링크·버전·가정·단위·비교 기준·한계를 기록한다.
+- 실행하지 않은 CFD 결과·로그를 만들거나 재현했다고 주장하지 않는다. 외부 솔버가 필요하면 실제 실행 전에는 계산 전 점검 노트로 표시한다.
+- `--strict-output`으로 본문에 기록한 stdout과 실제 실행 결과까지 확인한다. 단순히 다섯 언어의 출력이 같은 것으로 검증을 대신하지 않는다.
+- 게시 전 원본 소스와 수치 실험에서 만든 독자적 분석을 대조하며, 검증 범위 밖의 결론은 제거한다. 심사 승인 자체는 보장하지 않는다.
+
 ## 0. 브랜치
 이 루틴은 `main`에서 직접 작업·push할 권한이 있다. 자동 생성된 `claude/...` 브랜치는 무시.
 ```bash
@@ -163,7 +171,7 @@ frontmatter·본문만 새로 쓰고, import·수식·코드블록·출력블록
 
 ## 6. 검증 — push 전 게이트
 ```bash
-node scripts/verify-post-set.mjs {DATE}-{slug} --run   # 5 locale 정합 + 코드블록 실제 실행
+node scripts/verify-post-set.mjs {DATE}-{slug} --run --strict-output   # 5 locale 정합 + 코드블록 실제 실행
 (set -o pipefail; NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 npm run build 2>&1 | tail -20)
 ```
 - `NODE_OPTIONS` 없이 돌리면 클라우드 세션에서 `Running TypeScript` 단계가 OOM(exit 137)으로 죽는 일이 잦다.
