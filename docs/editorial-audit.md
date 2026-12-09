@@ -16,6 +16,10 @@ Google's [site readiness guidance](https://support.google.com/adsense/answer/729
 - FDM/FEM/FVM: add a reproducible periodic advection example demonstrating that conservative difference and finite volume can coincide on a uniform mesh.
 - Correct the About statement that all article code was actually executed. Four corrected topic sets have exact output compared locally; this does not certify all 237 articles or browser visualizations.
 
+## Technical prose pass
+
+Apply `technical-writing-style.md` to each of the 237 topic sets during the evidence audit. Maintain a readable, accurate editorial disclosure in About. No detector scores, fake personal anecdotes, or automatic synonym rewriting.
+
 ## Next review, in priority order
 
 1. Dean flow: unsupported convergence table/physical validity and inconsistent correlations. Verify against the original literature or explicitly remove unsupported quantitative claims.
