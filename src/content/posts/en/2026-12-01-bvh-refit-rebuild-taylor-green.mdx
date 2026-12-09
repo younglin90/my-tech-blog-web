@@ -1,224 +1,26 @@
 ---
-title: "Building the Tree Once Cost 6.4x More Collision Tests — BVH Refit vs Rebuild for Particles in a Vortex"
+title: "Bounding-volume hierarchies: refitting and rebuilding"
+updated: 2026-12-09
 date: 2026-12-01
-description: "Refitting a BVH for 300 particles in a Taylor–Green vortex made AABB tests grow 6.4x by t=3. Rebuilding when box area doubles halves the cost."
+description: "Distinguish updating the geometry of a BVH from rebuilding its hierarchy."
 tags: ["Bounding-Volume-Hierarchy", "Collision-Detection", "Computational-Geometry", "Algorithms", "FSI"]
 locale: en
 slug: 2026-12-01-bvh-refit-rebuild-taylor-green
-takeaway: "Refit never misses a contact, but it slows down. Rebuild only when the summed node-box area exceeds twice its build-time value: cheaper than rebuilding every step and twice as fast as refit alone."
+takeaway: "Operation counts guarantee neither runtime nor detection accuracy."
 draft: false
 ---
+
 import { BvhRefitBoxStretchLab } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRefitBoxStretchLab'
-import { BvhRebuildPolicyRace } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRebuildPolicyRace'
 
-## Should you rebuild the tree every step?
+A bounding-volume hierarchy (BVH) is a data structure that organizes bounding boxes into a hierarchy to classify candidates. Updating the boxes and rebuilding the hierarchy are distinct data-structure operations. The illustration is an educational comparison.
 
-I was adding collision handling to a particle combustion code. Neighbor search used a BVH (bounding volume hierarchy: boxes nested inside boxes, like a tree). The first step was fast. Then each step got a little slower. The contact count stayed flat.
+## Interpreting numerical comparisons
 
-The cause: I built the tree once and only re-fitted the boxes afterwards. That approach is called refit. This post shows why refit stays exact yet gets slow. It also gives one number that tells you when to rebuild. The test bed is the Taylor–Green vortex (an analytic flow made of repeating counter-rotating cells).
-
-## Broad phase: two ways to turn 44,850 pairs into a few hundred
-
-Checking every pair among $N$ particles means $N(N-1)/2$ tests. For $N=300$ that is 44,850 pairs. So collision detection splits in two. The broad phase filters pairs that *might* touch. The narrow phase examines only those pairs in detail.
-
-The broad phase has two families. One is spatial partitioning. Uniform grids and octrees (trees that recursively split space into eight children) belong here. You cut space first, then drop particles into cells. The other is the bounding volume hierarchy. You group particles first, then wrap each group in a box.
-
-The difference is what stays fixed. In spatial partitioning the cells are fixed and particles migrate between them. In a BVH the groups are fixed and the boxes stretch to follow the particles. The cell-size problem of uniform grids was covered in the [DEM sector-size post](/en/posts/2026-10-08-dem-sector-neighbor-search/). This post looks at the weak spot of the BVH.
-
-Try it yourself in the simulation below.
+Candidate counts and box-test counts are not elapsed time. Equal detected counts also do not imply equal candidate sets. The previous performance ratio and recommended threshold lacked confirmed independent validation and timing measurements and are withdrawn. Treat the figure as conceptual only.
 
 <BvhRefitBoxStretchLab />
 
-Press Play and the same-colored particles smear out along the vortex. Their boxes grow and start to overlap. Tick "Rebuild tree every step" or hit "Rebuild now" and the boxes shrink again. Compare the "overlapping box pairs" and "AABB tests" readouts.
+## Related reading
 
-## One AABB, four comparisons
-
-Every BVH node stores an AABB (axis-aligned bounding box). Two boxes $A$ and $B$ are disjoint when one comparison per side holds.
-
-$$
-A_{x,\min} > B_{x,\max} \;\lor\; B_{x,\min} > A_{x,\max} \;\lor\; A_{y,\min} > B_{y,\max} \;\lor\; B_{y,\min} > A_{y,\max}
-$$
-
-$A_{x,\min}$ is the smallest $x$ of box $A$. If any of the four is true, every particle pair under both boxes is discarded at once. That pruning is the whole point of a BVH.
-
-A self-collision query starts at the root pair $(0,0)$. Only overlapping node pairs descend to their children. When two leaves meet, only their particles are distance-checked. The cost is set by the number of node pairs that test as overlapping.
-
-## The tree is topology, the boxes are geometry
-
-Refit keeps the tree shape — which particle belongs to which leaf. Leaf boxes are recomputed from current positions. Parent boxes become the union of their two children. The cost is $O(N)$, with no sorting.
-
-Refit is never wrong. Every box still encloses all of its particles, so no contact is missed. The problem is that the groups stop being neighbors. Four particles that started close drift apart along the vortex. Their leaf box grows until it spans the domain. A big box overlaps many boxes, and each overlap is another test.
-
-How fast do groups tear apart? Near the corner $(0,0)$ of a Taylor–Green cell, $u \approx \pi x$ and $v \approx -\pi y$. Two particles passing there separate like $e^{\pi t}$. Particles do not sit at the corner forever. Still, groups get torn apart exponentially.
-
-## Why total box area predicts the cost
-
-The classic cost model is the SAH (surface area heuristic). A small box placed at random overlaps node $n$ with probability proportional to its area $A(n)$. The expected number of tests is therefore roughly proportional to
-
-$$
-C \propto \sum_{n \in \text{tree}} \frac{A(n)}{A(\text{root})}
-$$
-
-$A(\text{root})$ is the root box area. In 3D you use surface area instead. This formula gives a rebuild signal: compare the summed node area $\sum A(n)$ with its value at build time. During refit that sum costs only $O(N)$.
-
-## Code: 300 particles in a Taylor–Green cell, three policies
-
-We scatter 300 particles in the $(0,1)^2$ cell with radius $R=0.008$. The velocity field is $u=\sin\pi x\cos\pi y$, $v=-\cos\pi x\sin\pi y$. RK2 advances 150 steps of $\Delta t=0.02$ ($t=3$). Each step runs a self-collision query and counts AABB tests. Three policies: refit only, rebuild every step, and rebuild only when the area sum exceeds 2x.
-
-```python
-import math, random
-
-N, R, LEAF = 300, 0.008, 4
-DT, STEPS = 0.02, 150
-
-def tg_velocity(x, y):
-    # Taylor-Green vortex cell (0,1)^2: zero normal velocity at walls
-    return (math.sin(math.pi*x)*math.cos(math.pi*y),
-            -math.cos(math.pi*x)*math.sin(math.pi*y))
-
-def advect(P):
-    # RK2 midpoint
-    Q = []
-    for x, y in P:
-        u, v = tg_velocity(x, y)
-        u, v = tg_velocity(x + 0.5*DT*u, y + 0.5*DT*v)
-        Q.append((x + DT*u, y + DT*v))
-    return Q
-
-def box_of(P, ids):
-    xs = [P[i][0] for i in ids]; ys = [P[i][1] for i in ids]
-    return [min(xs)-R, min(ys)-R, max(xs)+R, max(ys)+R]
-
-BUILD_WORK = [0]   # rebuild cost: total number of elements sorted
-
-def build_bvh(P):
-    # top-down: split at the median of the longest axis. node = [box, left, right, items]
-    nodes = []
-    def rec(ids):
-        k = len(nodes); nodes.append(None)
-        BUILD_WORK[0] += len(ids)
-        b = box_of(P, ids)
-        if len(ids) <= LEAF:
-            nodes[k] = [b, -1, -1, ids]; return k
-        ax = 0 if b[2]-b[0] >= b[3]-b[1] else 1
-        ids = sorted(ids, key=lambda i: P[i][ax])
-        m = len(ids)//2
-        a = rec(ids[:m]); c = rec(ids[m:])
-        nodes[k] = [b, a, c, None]; return k
-    rec(list(range(len(P))))
-    return nodes
-
-def refit(nodes, P):
-    # keep tree shape, refit boxes bottom-up (child index > parent)
-    for n in reversed(nodes):
-        if n[3] is not None:
-            n[0] = box_of(P, n[3])
-        else:
-            a, c = nodes[n[1]][0], nodes[n[2]][0]
-            n[0] = [min(a[0], c[0]), min(a[1], c[1]), max(a[2], c[2]), max(a[3], c[3])]
-
-def area_sum(nodes):
-    return sum((b[2]-b[0])*(b[3]-b[1]) for b, *_ in nodes)
-
-def self_query(nodes, P):
-    # simultaneous descent: number of box-overlap tests and actual contact pairs
-    tests = hits = 0
-    stack = [(0, 0)]
-    while stack:
-        i, j = stack.pop()
-        A, B = nodes[i], nodes[j]
-        if i != j:
-            tests += 1
-            a, b = A[0], B[0]
-            if a[0] > b[2] or b[0] > a[2] or a[1] > b[3] or b[1] > a[3]:
-                continue
-        la, lb = A[3] is not None, B[3] is not None
-        if la and lb:
-            for s, u in enumerate(A[3]):
-                for v in (A[3][s+1:] if i == j else B[3]):
-                    dx = P[u][0]-P[v][0]; dy = P[u][1]-P[v][1]
-                    if dx*dx + dy*dy < 4*R*R:
-                        hits += 1
-        elif i == j:
-            stack += [(A[1], A[1]), (A[2], A[2]), (A[1], A[2])]
-        elif la or (not lb and (B[0][2]-B[0][0])*(B[0][3]-B[0][1]) >
-                    (A[0][2]-A[0][0])*(A[0][3]-A[0][1])):
-            stack += [(i, B[1]), (i, B[2])]
-        else:
-            stack += [(A[1], j), (A[2], j)]
-    return tests, hits
-
-random.seed(7)
-P0 = [(0.05 + 0.9*random.random(), 0.05 + 0.9*random.random()) for _ in range(N)]
-
-def run(policy, thresh=2.0):
-    P = P0[:]; BUILD_WORK[0] = 0
-    nodes = build_bvh(P); a0 = area_sum(nodes)
-    total, builds, log = 0, 1, []
-    for s in range(STEPS + 1):
-        if s > 0:
-            P = advect(P)
-            if policy == "rebuild":
-                nodes = build_bvh(P); builds += 1
-            else:
-                refit(nodes, P)
-                if policy == "adaptive" and area_sum(nodes) > thresh*a0:
-                    nodes = build_bvh(P); a0 = area_sum(nodes); builds += 1
-        t, h = self_query(nodes, P)
-        total += t
-        if s % 25 == 0:
-            log.append((s*DT, t, h, area_sum(nodes)/a0))
-    return total, builds, log, BUILD_WORK[0]
-
-print(f"N={N}, brute-force pairs per step = {N*(N-1)//2}")
-res = {pol: run(pol) for pol in ["refit", "rebuild", "adaptive"]}
-print(" t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio")
-for a, b in zip(res["refit"][2], res["rebuild"][2]):
-    print(f"{a[0]:3.1f}  {a[1]:11d}  {b[1]:13d}  {a[1]/b[1]:5.2f}  {a[2]:10d}/{b[2]:<10d}  {a[3]:9.2f}")
-print("policy     total_tests  builds  build_work  tests+build")
-for pol in res:
-    t, b, _, w = res[pol]
-    print(f"{pol:9s}  {t:11d}  {b:6d}  {w:10d}  {t+w:11d}")
-```
-
-```text
-N=300, brute-force pairs per step = 44850
- t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio
-0.0          459            459   1.00          35/35               1.00
-0.5          625            483   1.29          39/39               1.36
-1.0         1015            557   1.82          35/35               1.70
-1.5         1407            471   2.99          31/31               2.29
-2.0         2315            495   4.68          33/33               3.12
-2.5         2653            491   5.40          32/32               4.08
-3.0         3515            551   6.38          29/29               4.94
-policy     total_tests  builds  build_work  tests+build
-refit           249731       1        2320       252051
-rebuild          79017     151      350320       429337
-adaptive        121039       3        6960       127999
-```
-
-Let's run the code above right in the browser.
-
-<BvhRebuildPolicyRace />
-
-At the defaults the refit/rebuild ratio lands just above 6 at $t=3$. The random generator differs, so the decimals drift a little from the output block. Change $N$ or the leaf size and watch how the "tests+build" ranking of the three policies shifts. Drop the threshold to 1.1x and adaptive moves toward rebuild.
-
-## Reading the output: 6.38x, 151 builds, and 3 builds
-
-First, the contact count matches between refit and rebuild on every row (35/35, 29/29). Refit is exact. Only speed differs.
-
-Second, refit tests climb from 459 to 3,515. Rebuild hovers between 459 and 557. At $t=3$ that is 6.38x. The area ratio at the same moment is 4.94. Tests and area sum rise together, exactly as the SAH model says.
-
-Third, rebuilding every step gives the fewest tests (79,017). But it builds 151 times and pushes 350,320 elements through sorting. Adaptive built only 3 times: 121,039 tests plus 6,960 build work. The total, 127,999, is half of refit alone (252,051).
-
-Build work and box tests are not the same unit. The cost of sorting one element versus testing one box depends on the implementation. The conclusion still holds: if a rebuild costs a few query steps, building rarely wins.
-
-## What this toy leaves out
-
-Three gaps from production code. First, it is 2D and all particles have the same size. With mixed sizes, big particles start with wide boxes. Second, it uses median splits only. Choosing split planes by SAH yields a better initial tree, but refit degrades all the same. Third, it rebuilds the whole tree. Real codes rebuild only the most inflated subtrees, or repair nodes with tree rotations.
-
-FSI is a bit different. Triangles on a structural surface are connected, so they don't tear apart like vortex-borne particles. Refit lasts much longer there. Unconnected bodies like droplets and particles degrade quickly. Same BVH, but the topology of the objects sets how long refit lives. Fast objects tunneling through boxes are a separate issue, covered in the [continuous collision detection post](/en/posts/2026-06-08-continuous-collision-detection-inclusion-bisection/).
-
-## The rebuild signal for your next particle code
-
-Add one line to the refit loop: the area sum. Store its build-time value and log the ratio every step. When it passes about 2, rebuild. The 2 comes from this experiment. If rebuilds are expensive in your code, raise it; if cheap, lower it. Either way, "every step" and "only once" are both the wrong answer.
+- [FDM / FEM / FVM](/en/posts/fdm-fem-fvm/)
+- [Delaunay](/en/posts/2026-05-27-delaunay-bowyer-watson-empty-circumcircle/)

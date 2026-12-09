@@ -1,7 +1,7 @@
 ---
 title: "FTCS 颤抖时,迎风变钝 — 一阶对流格式、人工粘性与 CFL 的等价交换"
 date: 2026-05-08
-updated: 2026-10-19
+updated: 2026-12-09
 description: "在库朗数c=0.8时，FTCS的最坏模态每一步约放大1.28倍。迎风人工粘性只在c=1时为零，其余库朗数都会把方波抹平。"
 takeaway: "N=200、c=0.8时，转一圈是250步。代码里的400步走了1.6圈，脉冲已经不在初始位置上。"
 tags: ["CFD", "Advection", "Upwind", "CFL", "Numerical-Diffusion"]
@@ -12,7 +12,7 @@ draft: false
 
 import { AdvectionSchemeRace1D } from '@/components/post-viz/2026-05-08-advection-ftcs-upwind-cfl/AdvectionSchemeRace1D'
 
-1960年代初，von Neumann 旁边的人把中心差分塞进一维线性对流。方波本该安静地漂。后缘的振荡长起来，几步就冲出了网格。
+在周期网格上平移方波可以比较差分格式的稳定性与数值误差。本文使用同一初始数组比较 FTCS、一阶迎风和 Lax–Wendroff。
 
 原因不是阶数。用同样的权重去取下游值，因果就断了。一格迎风压住失控，代价是把棱角磨掉。那条界就是 CFL。
 
@@ -118,7 +118,7 @@ dt = cfl * dx / u
 n_steps = 400
 
 x = (np.arange(N) + 0.5) * dx
-q0 = ((x > 0.2) & (x < 0.4)).astype(float)  # 方波脉冲
+q0 = ((x > 0.2) & (x < 0.4)).astype(float)  # square pulse
 
 def ftcs_advect(q, c):
     return q - 0.5 * c * (np.roll(q, -1) - np.roll(q, 1))
@@ -137,34 +137,25 @@ for _ in range(n_steps):
     q_up = upwind_advect(q_up, cfl)
     q_lw = lax_wendroff_advect(q_lw, cfl)
 
-# 解析解: 转一圈回到原位
-q_exact = q0
+# Integer-cell displacement on a periodic grid
+q_exact = np.roll(q0, int(round(n_steps*cfl)))
 print("FTCS  L1 err:", np.abs(q_ftcs - q_exact).sum() * dx)
 print("Upwind L1 err:", np.abs(q_up - q_exact).sum() * dx)
 print("LW    L1 err:", np.abs(q_lw - q_exact).sum() * dx)
 ```
 
-`cfl=0.8`、400 步时，正文留下的粗估是这些。
+```text
+FTCS  L1 err: 8.020539248505043e+40
+Upwind L1 err: 0.06376097151271813
+LW    L1 err: 0.042151880018874044
+```
 
-- FTCS：振幅大约涨到 $1.78^{400}$ 倍，变成 NaN 或 `inf`。
-- Upwind：方波摊成高斯那样的包，L1 误差停在 0.04 附近。
-- Lax–Wendroff：振幅保住了，棱角后面留下波纹（Gibbs）。
+## 运行结果与比较基准
 
-## c=0.5把迎风铺得最开
+2026-12-09重新执行相同脚本。旧代码误将400次更新当作一圈，并与初始数组比较。实际位移是320个单元；周期网格应使用平移后的参考数组。上面是更正后输出。FTCS 返回极大的有限值，并非 NaN 或无穷大。L1误差仅对应这个方波初值，不能作为通用排名。
 
-$c(1-c)$ 在 0.5 最大，和画面上的抹平对得上。$c=1$ 时 $(1-c)$ 为 0，一阶迎风把方波原样逐格平移。$c=0.8$ 夹在中间，是 0.16。稳定不等于没那么钝。0.8 只是比 0.5 的粘性小。
+[守恒差分与有限体积法](/zh/posts/fdm-fem-fvm/)
 
-## 一阶不够,但二阶又有新麻烦
+## 相关内容
 
-迎风粘性在激波附近是有用的。它把非物理的抖动压平。光滑区里同一项也开着，误差就被钉在二阶导数的量级。实际代码走两条路之一。
-
-- 用更高阶（Lax–Wendroff、MUSCL、WENO），再加一个只在激波附近降阶的通量限制器或斜率限制器。[用限制器压住 Lax–Wendroff 在台阶上抖动的计算](/zh/posts/2026-04-24-flux-limiter-tvd-advection/)就是这个选择。
-- 在单元面上调用 Riemann 求解器（Godunov、HLLC、Roe），直接积分因果。
-
-两条都是在决定粘性哪里收下、哪里拒绝。一阶迎风每个格子都收。简单，安全，铺得最开。
-
-## 把400步写成一圈就会失败
-
-$N=200$、$u=1$、$c=0.8$ 时，$\Delta t = c/N = 0.004$。长度为 1 的区域转一圈要 $1/\Delta t = 250$ 步，也就是 $N/c$。400 步走了 $400\times 0.004 = 1.6$。宽 0.2 的脉冲平移 0.6，就从 $[0.2,0.4]$ 到了 $[0.8,1.0]$。两个方波不重叠。尖锐的一对，L1 是 0.4。
-
-正文里迎风的 L1 0.04 不可能是这次比较。要把 0.04 读成转完一圈的抹平，步数得是 250。一维迎风能活到 $c=1$。被输运的东西一旦变成界面，上限为什么会掉得那么低？打开[界面输运里剩下 CFL 0.05 的地方](/zh/posts/2026-08-16-vof-interface-advection-cfl-limit/)，就能看到模板长度和界面约束在哪里分开。
+- [流动的三幅肖像 — 流线、迹线、脉线为何分道扬镳](/zh/posts/2026-05-28-streamline-pathline-streakline-material-derivative/)

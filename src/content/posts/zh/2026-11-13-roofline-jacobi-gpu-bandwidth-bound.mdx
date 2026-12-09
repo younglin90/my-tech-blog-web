@@ -1,32 +1,31 @@
 ---
-title: "算力15倍的GPU只让Jacobi快了4.5倍 — 决定模板计算速度的是内存带宽(Roofline模型)"
+title: "Roofline模型下的Jacobi带宽限制"
 date: 2026-11-13
-description: "Jacobi模板每字节只有0.25次浮点运算,GPU加速比被带宽比4.5倍锁住,而不是峰值算力比。用Roofline模型来计算。"
+updated: 2026-12-09
+description: "根据假定的设备参数和内存流量估计理想时间下界。"
 tags: ["Roofline-Model", "GPU", "Poisson", "Iterative-Solver", "Algorithms"]
 locale: zh
 slug: 2026-11-13-roofline-jacobi-gpu-bandwidth-bound
-takeaway: "一次Jacobi扫描每个单元做6 FLOP、搬运24字节。算术强度0.25在CPU和GPU上都处于内存受限区,因此无论峰值算力比是15倍,加速比都固定在带宽比4.50倍。"
+takeaway: "4.5倍是带宽受限模型的比值，不是实测加速。"
 draft: false
 ---
 import { RooflineBandwidthPipeLab } from '@/components/post-viz/2026-11-13-roofline-jacobi-gpu-bandwidth-bound/RooflineBandwidthPipeLab'
 import { JacobiRooflineClockRace } from '@/components/post-viz/2026-11-13-roofline-jacobi-gpu-bandwidth-bound/JacobiRooflineClockRace'
 
-## 算力是15倍,速度却只有4.5倍
+## 问题设置
 
-我们把一个Poisson求解器移植到了一块GPU上。按规格表,它的算力是原来的15倍。结果只快了4.5倍。重写核函数没用,优化缓存也没用,始终停在4.5倍。奇怪的地方在于:4.5恰好等于两台设备内存带宽之比,连小数点都对得上。本文说明这个巧合并非偶然。我们用Roofline模型(算力与内存带宽中较低的一方决定速度)计算Jacobi扫描的上限。读完之后,你可以在动手移植之前就在纸上估算GPU能带来的加速比。
+内存带宽与计算吞吐率形成不同性能上限。本例使用假想CPU和GPU规格估计小型Jacobi问题的一次扫描成本，不包含GPU实测计时。
 
-## 2020年笔记里的三行字
+## 假定设备规格
 
-2020年2月的笔记用三行字概括了CPU和GPU的区别。CPU适合包含随机内存访问和控制流(分支、循环条件)的通用计算。GPU适合对大量数据重复同一操作的数据并行计算。另外,GPU的内存带宽高于CPU。笔记里举的数字是180 GB/s对40 GB/s。
-
-第三行最重要。前两行说的是"GPU擅长什么"。第三行给出的是"这类工作能快多少"的上限。CFD中的模板运算(stencil,用周围几个网格点更新一个点的计算)是典型的数据并行。所以它很适合GPU。但能快多少,由带宽决定。
+模型采用CPU 40 GB/s和300 GFLOP/s、GPU 180 GB/s和4500 GFLOP/s，并非特定产品实测。
 
 ## Roofline:性能取两个天花板中较低者
 
 一个核函数的实际性能 $P$ 受下式约束:
 
 $$
-P = \min\left(P_{\text{peak}},\; I \cdot B\right), \qquad I = \frac{\text{FLOP}}{\text{byte}}
+P \le \min\left(P_{\text{peak}},\; I \cdot B\right), \qquad I = \frac{\text{FLOP}}{\text{byte}}
 $$
 
 $P_{\text{peak}}$ 是设备的峰值算力(FLOP/s),$B$ 是内存带宽(byte/s)。$I$ 是算术强度(arithmetic intensity,每从DRAM取1字节所做的运算次数)。
@@ -133,7 +132,7 @@ peak FLOP ratio = 15.0x, bandwidth ratio = 4.50x
 
 在默认设置(N=64,cached)下按Play,会在3,720次扫描时收敛,显示CPU 8.580 ms、GPU 1.907 ms。把核函数切换为naive或block k=4,4.50倍纹丝不动。而选择block k=128或打开PCIe拷贝,就会得到输出中的15.00倍和0.41倍。调高GPU BW滑块,还能看到加速比随带宽比同步上升。
 
-## 为什么4.50出现四次,15.00和0.41各一次
+## 为什么4.50出现三次,15.00和0.41各一次
 
 naive、cached和k=4都是4.50倍。字节数从48降到6,减少到1/8,两台设备的时间也恰好都减少到1/8。比值不变。在内存受限区,节省字节对两台设备同样有效。
 
@@ -143,14 +142,14 @@ k=32时AI为8。CPU越过脊点7.5,进入计算受限。GPU仍处于带宽受限
 
 第一张表中N=32、64、128的几行显示,扫描次数依次为1,176 → 3,720 → 10,537。网格加密一倍,单元数变为4倍,扫描次数约为3倍。换设备得到的4.5倍,很快就会被一次网格加密吃掉。
 
-## 面对带宽墙的三招
+## 模型未包含的成本
 
-第一,少搬字节。把双精度换成单精度,每个单元的字节数减半。内存受限的核函数就快一倍。常见的折中是混合精度:迭代内部用单精度,残差用双精度计算。
+模型不含缓存写策略、内存层级、启动开销、同步及精度相关误差。与真实设备时间比较需要另行测量。
 
-第二,提高算术强度。除了时间分块,高阶模板和无矩阵(matrix-free)高阶DG核函数也能用同样的数据做更多运算。这类核函数会向GPU脊点方向移动。从那时起,峰值算力比才开始有意义。
+[决定热点占比p的是容差](/zh/posts/2026-11-11-python-hotspot-amdahl-poisson-share/)
 
-第三,直接减少扫描次数。多重网格(multigrid)让扫描次数几乎与网格规模无关。这远远超过换设备带来的4.5倍。另一篇文章从Amdahl定律的角度得出了同样的结论([决定热点占比p的是容差](/zh/posts/2026-11-11-python-hotspot-amdahl-poisson-share/))。隐式求解器中决定迭代次数的另一个因素,见[LU-SGS的CFL收敛极限](/zh/posts/2026-11-06-lu-sgs-factorization-error-cfl-limit/)。
+[LU-SGS的CFL收敛极限](/zh/posts/2026-11-06-lu-sgs-factorization-error-cfl-limit/)
 
-## GPU移植估算单上的第一个数字
+## 复核与适用范围
 
-对每个核函数,数出每单元的FLOP和每单元的字节,相除。如果结果低于两台设备的脊点,预期加速比就是带宽比。峰值算力比不要写进估算单。接着检查每次迭代是否有字节在主机与设备之间往返。只要有一个,那条总线的带宽就成了新的天花板。凭这两行,移植之前就能知道是4.5倍还是0.4倍。
+2026-12-09复算全表一致，N=32,64,128的扫描次数是1176、3720、10537。时间和加速比由带宽、峰值算力、DRAM流量假设计算，不是硬件测量。6次操作包含比较，不能当严格FLOP数。时间分块的流量1/k也是假设，不是实现验证。

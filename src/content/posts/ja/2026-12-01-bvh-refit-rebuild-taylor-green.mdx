@@ -1,224 +1,26 @@
 ---
-title: "木を一度だけ作ったら衝突判定が6.4倍に増えた — 渦の中の粒子とBVHのrefit・再構築のタイミング"
+title: "境界体積階層：更新と再構築の違い"
+updated: 2026-12-09
 date: 2026-12-01
-description: "テイラー–グリーン渦の粒子300個でBVHをrefitだけで回すと、t=3で箱判定が6.4倍に。面積和が2倍で再構築すればコストは半分です。"
+description: "BVHの幾何学的な更新と階層の再構築を区別します。"
 tags: ["Bounding-Volume-Hierarchy", "Collision-Detection", "Computational-Geometry", "Algorithms", "FSI"]
 locale: ja
 slug: 2026-12-01-bvh-refit-rebuild-taylor-green
-takeaway: "refitは接触を見落としませんが、遅くなります。ノード箱の面積和が構築時の2倍を超えたときだけ木を作り直せば、毎ステップ再構築より安く、refitだけより2倍速くなります。"
+takeaway: "演算回数は実行時間や検出精度を保証しません。"
 draft: false
 ---
+
 import { BvhRefitBoxStretchLab } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRefitBoxStretchLab'
-import { BvhRebuildPolicyRace } from '@/components/post-viz/2026-12-01-bvh-refit-rebuild-taylor-green/BvhRebuildPolicyRace'
 
-## 毎ステップ木を作り直すべきか
+境界体積階層（BVH）は境界箱を階層に配置して候補を分類するデータ構造です。箱だけの更新と階層の再構築は異なる操作です。下図は教育目的の比較です。
 
-粒子燃焼コードに衝突処理を足していた日のことです。近傍探索にはBVH(bounding volume hierarchy、境界箱を木のように入れ子にしたデータ構造)を使いました。最初のステップは速かったのです。ところが時間が進むほど、1ステップの時間が少しずつ伸びました。接触数は変わりませんでした。
+## 数値比較の読み方
 
-原因は、木を最初に一度だけ作り、あとは箱だけを合わせ直していたことでした。この方式をrefitと呼びます。本記事では、refitがなぜ正確なのに遅くなるのかを示します。そして、いつ木を作り直すべきかを一つの数字で決める方法を扱います。舞台はテイラー–グリーン渦(Taylor–Green vortex、逆回転するセルが並ぶ解析解の流れ)です。
-
-## ブロードフェーズ:4万組を数百回に減らす二つの道
-
-粒子 $N$ 個の衝突をすべて調べると $N(N-1)/2$ 組です。$N=300$ なら44,850組になります。そこで衝突検出は二段階に分かれます。ブロードフェーズ(broad phase)が「触れるかもしれない」組だけを選びます。ナローフェーズ(narrow phase)がその組だけを精密に調べます。
-
-ブロードフェーズには二系統あります。一つは空間分割です。一様格子やオクツリー(octree、空間を再帰的に8分割する木)がこれに当たります。先に空間を切り、粒子をセルに入れます。もう一つが体積階層(BVH)です。先に粒子をまとめ、まとまりごとに箱をかぶせます。
-
-違いは何が固定されるかです。空間分割ではセルが固定で、粒子がセル間を移動します。BVHではまとまりが固定で、箱が粒子を追って伸びます。一様格子のセルサイズ問題は[DEMセクターサイズの記事](/ja/posts/2026-10-08-dem-sector-neighbor-search/)で扱いました。本記事はBVH側の弱点を見ます。
-
-下のシミュレーションで実際に操作してみましょう。
+候補数や箱の検査回数は実行時間と同じ指標ではありません。検出数の一致も候補集合の一致を意味しません。旧文の性能倍率と推奨閾値には独立検証と実測時間が確認できないため撤回します。図は概念例として扱ってください。
 
 <BvhRefitBoxStretchLab />
 
-Playを押すと、同じ色の粒子が渦に沿って細長く伸びます。箱も一緒に大きくなり、互いに重なります。「Rebuild tree every step」をオンにするか「Rebuild now」を押すと、箱は再び小さくなります。右の「overlapping box pairs」と「AABB tests」の数字を見比べてください。
+## 関連記事
 
-## AABB一つ、比較四回
-
-BVHの各ノードはAABB(axis-aligned bounding box、座標軸に平行な長方形の箱)を持ちます。二つの箱 $A$、$B$ が重ならない条件は、辺ごとに比較一つです。
-
-$$
-A_{x,\min} > B_{x,\max} \;\lor\; B_{x,\min} > A_{x,\max} \;\lor\; A_{y,\min} > B_{y,\max} \;\lor\; B_{y,\min} > A_{y,\max}
-$$
-
-$A_{x,\min}$ は箱 $A$ の $x$ 最小値です。四つのうち一つでも真なら、二つの箱の下にある粒子の組をまとめて捨てられます。この枝刈りこそがBVHのすべてです。
-
-自己衝突クエリはルートの組 $(0,0)$ から始まります。重なるノードの組だけが子へ降ります。葉同士が出会ったら、その中の粒子同士だけ距離を測ります。コストは「重なると判定されたノードの組の数」で決まります。
-
-## 木はトポロジー、箱は幾何
-
-refitは木の形(どの粒子がどの葉に属するか)をそのまま残します。葉の箱を現在位置から計算し直します。親の箱は二つの子の箱の和集合にします。コストは $O(N)$ で、ソートは要りません。
-
-refitが間違うことはありません。どの箱も自分の粒子をすべて包み続けるからです。接触の見落としはありません。問題は、まとまりがもはや近傍ではなくなることです。最初は近かった粒子4個が渦に沿って散らばります。するとその葉の箱は領域を横切るほど大きくなります。大きな箱は多くの箱と重なり、重なるたびに判定が一回増えます。
-
-どれくらいの速さで散らばるのでしょうか。テイラー–グリーンセルの角 $(0,0)$ 付近では $u \approx \pi x$、$v \approx -\pi y$ です。ここを通る二粒子の間隔は $e^{\pi t}$ で広がります。粒子がずっと角にいるわけではありません。それでもまとまりは指数的に引き裂かれます。
-
-## 箱の面積和がコストを予告する理由
-
-クエリコストを見積もる古典的な方法がSAH(surface area heuristic、表面積ヒューリスティック)です。ランダムに置いた小さな箱がノード $n$ と重なる確率は、そのノードの面積 $A(n)$ に比例します。したがって期待判定数はおおよそ次に比例します。
-
-$$
-C \propto \sum_{n \in \text{tree}} \frac{A(n)}{A(\text{root})}
-$$
-
-$A(\text{root})$ はルート箱の面積です。3次元なら面積の代わりに表面積を使います。この式が再構築の合図になります。ノード面積和 $\sum A(n)$ が構築時の何倍になったかを見ればよいのです。refit中でも面積和は $O(N)$ ですぐ求まります。
-
-## コード:テイラー–グリーンセルに粒子300個、三つの方針
-
-粒子300個を $(0,1)^2$ セルにばらまきます。半径は $R=0.008$ です。速度場は $u=\sin\pi x\cos\pi y$、$v=-\cos\pi x\sin\pi y$ です。RK2で $\Delta t=0.02$ ずつ150ステップ($t=3$)進めます。毎ステップ自己衝突クエリを回し、箱の重なり判定数を数えます。方針は三つです。refitのみ、毎ステップ再構築、面積和が2倍を超えたときだけ再構築。
-
-```python
-import math, random
-
-N, R, LEAF = 300, 0.008, 4
-DT, STEPS = 0.02, 150
-
-def tg_velocity(x, y):
-    # テイラー–グリーン渦セル (0,1)^2: 壁で法線速度 0
-    return (math.sin(math.pi*x)*math.cos(math.pi*y),
-            -math.cos(math.pi*x)*math.sin(math.pi*y))
-
-def advect(P):
-    # RK2 中点法
-    Q = []
-    for x, y in P:
-        u, v = tg_velocity(x, y)
-        u, v = tg_velocity(x + 0.5*DT*u, y + 0.5*DT*v)
-        Q.append((x + DT*u, y + DT*v))
-    return Q
-
-def box_of(P, ids):
-    xs = [P[i][0] for i in ids]; ys = [P[i][1] for i in ids]
-    return [min(xs)-R, min(ys)-R, max(xs)+R, max(ys)+R]
-
-BUILD_WORK = [0]   # 再構築コスト: ソートした要素数の合計
-
-def build_bvh(P):
-    # トップダウン: 長い軸の中央値で分割。ノード = [box, left, right, items]
-    nodes = []
-    def rec(ids):
-        k = len(nodes); nodes.append(None)
-        BUILD_WORK[0] += len(ids)
-        b = box_of(P, ids)
-        if len(ids) <= LEAF:
-            nodes[k] = [b, -1, -1, ids]; return k
-        ax = 0 if b[2]-b[0] >= b[3]-b[1] else 1
-        ids = sorted(ids, key=lambda i: P[i][ax])
-        m = len(ids)//2
-        a = rec(ids[:m]); c = rec(ids[m:])
-        nodes[k] = [b, a, c, None]; return k
-    rec(list(range(len(P))))
-    return nodes
-
-def refit(nodes, P):
-    # 木の形はそのまま、箱だけ下から上へ合わせ直す (子の番号 > 親)
-    for n in reversed(nodes):
-        if n[3] is not None:
-            n[0] = box_of(P, n[3])
-        else:
-            a, c = nodes[n[1]][0], nodes[n[2]][0]
-            n[0] = [min(a[0], c[0]), min(a[1], c[1]), max(a[2], c[2]), max(a[3], c[3])]
-
-def area_sum(nodes):
-    return sum((b[2]-b[0])*(b[3]-b[1]) for b, *_ in nodes)
-
-def self_query(nodes, P):
-    # 同時降下: 箱の重なり判定数と実際の接触組数
-    tests = hits = 0
-    stack = [(0, 0)]
-    while stack:
-        i, j = stack.pop()
-        A, B = nodes[i], nodes[j]
-        if i != j:
-            tests += 1
-            a, b = A[0], B[0]
-            if a[0] > b[2] or b[0] > a[2] or a[1] > b[3] or b[1] > a[3]:
-                continue
-        la, lb = A[3] is not None, B[3] is not None
-        if la and lb:
-            for s, u in enumerate(A[3]):
-                for v in (A[3][s+1:] if i == j else B[3]):
-                    dx = P[u][0]-P[v][0]; dy = P[u][1]-P[v][1]
-                    if dx*dx + dy*dy < 4*R*R:
-                        hits += 1
-        elif i == j:
-            stack += [(A[1], A[1]), (A[2], A[2]), (A[1], A[2])]
-        elif la or (not lb and (B[0][2]-B[0][0])*(B[0][3]-B[0][1]) >
-                    (A[0][2]-A[0][0])*(A[0][3]-A[0][1])):
-            stack += [(i, B[1]), (i, B[2])]
-        else:
-            stack += [(A[1], j), (A[2], j)]
-    return tests, hits
-
-random.seed(7)
-P0 = [(0.05 + 0.9*random.random(), 0.05 + 0.9*random.random()) for _ in range(N)]
-
-def run(policy, thresh=2.0):
-    P = P0[:]; BUILD_WORK[0] = 0
-    nodes = build_bvh(P); a0 = area_sum(nodes)
-    total, builds, log = 0, 1, []
-    for s in range(STEPS + 1):
-        if s > 0:
-            P = advect(P)
-            if policy == "rebuild":
-                nodes = build_bvh(P); builds += 1
-            else:
-                refit(nodes, P)
-                if policy == "adaptive" and area_sum(nodes) > thresh*a0:
-                    nodes = build_bvh(P); a0 = area_sum(nodes); builds += 1
-        t, h = self_query(nodes, P)
-        total += t
-        if s % 25 == 0:
-            log.append((s*DT, t, h, area_sum(nodes)/a0))
-    return total, builds, log, BUILD_WORK[0]
-
-print(f"N={N}, brute-force pairs per step = {N*(N-1)//2}")
-res = {pol: run(pol) for pol in ["refit", "rebuild", "adaptive"]}
-print(" t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio")
-for a, b in zip(res["refit"][2], res["rebuild"][2]):
-    print(f"{a[0]:3.1f}  {a[1]:11d}  {b[1]:13d}  {a[1]/b[1]:5.2f}  {a[2]:10d}/{b[2]:<10d}  {a[3]:9.2f}")
-print("policy     total_tests  builds  build_work  tests+build")
-for pol in res:
-    t, b, _, w = res[pol]
-    print(f"{pol:9s}  {t:11d}  {b:6d}  {w:10d}  {t+w:11d}")
-```
-
-```text
-N=300, brute-force pairs per step = 44850
- t    refit_tests  rebuild_tests  ratio  contacts(refit/rebuild)  area_ratio
-0.0          459            459   1.00          35/35               1.00
-0.5          625            483   1.29          39/39               1.36
-1.0         1015            557   1.82          35/35               1.70
-1.5         1407            471   2.99          31/31               2.29
-2.0         2315            495   4.68          33/33               3.12
-2.5         2653            491   5.40          32/32               4.08
-3.0         3515            551   6.38          29/29               4.94
-policy     total_tests  builds  build_work  tests+build
-refit           249731       1        2320       252051
-rebuild          79017     151      350320       429337
-adaptive        121039       3        6960       127999
-```
-
-上のコードをブラウザで直接動かしてみましょう。
-
-<BvhRebuildPolicyRace />
-
-既定値では、$t=3$ でrefit/rebuild比が6倍強になります。乱数生成器が違うため、出力ブロックとは小数点以下が少しずれます。粒子数 $N$ や葉のサイズを変えると、三方針の「tests+build」の順位がどう変わるか見てください。再構築しきい値を1.1倍まで下げると、adaptiveはrebuildに近づきます。
-
-## 出力を読む:6.38倍、151回、そして3回
-
-第一に、接触数はどの行でもrefitと再構築で一致します(35/35、29/29)。refitは正確です。違うのは速さだけです。
-
-第二に、refitの判定数は459から3,515に増えました。再構築は459から557の間を行き来します。$t=3$ で6.38倍です。同時刻の面積比は4.94です。判定数と面積和は一緒に上がります。SAHの式が言うとおりです。
-
-第三に、毎ステップ再構築は判定の合計が最も少ないです(79,017)。代わりに151回作り、ソートに350,320要素を通します。adaptiveは3回しか作りませんでした。判定121,039にビルド6,960です。合計127,999で、refitのみ(252,051)の半分です。
-
-ただし、ビルド作業量と箱判定は同じ単位ではありません。要素一つのソートと箱一つの判定のコスト比は実装次第です。それでも結論は大きく揺らぎません。再構築がクエリ数ステップ分のコストなら、まれに作るほうが勝ちます。
-
-## このおもちゃが省いたもの
-
-実コードとの違いは三つあります。第一に、2次元で粒子の大きさがすべて同じです。大きさがばらばらなら、大きな粒子の箱は最初から広くなります。第二に、中央値分割だけを使いました。SAHで分割面を選べば初期の木は良くなります。それでもrefitの劣化は同じように起きます。第三に、再構築を丸ごと行いました。実務では最も膨らんだ部分木だけを作り直したり、木の回転(tree rotation)で直したりします。
-
-FSIでは事情が少し違います。構造表面の三角形は互いにつながっているので、渦の粒子のようには引き裂かれません。そのためrefitが長持ちします。逆に液滴や粒子のように結びついていない物体は、すぐ劣化します。同じBVHでも、refitの寿命は対象のトポロジーが決めます。箱をすり抜ける高速物体の問題は[連続衝突検出の記事](/ja/posts/2026-06-08-continuous-collision-detection-inclusion-bisection/)で別に扱いました。
-
-## 次の粒子コードで木を作り直す合図
-
-refitループに面積和を一行足しましょう。構築時の値を覚えておき、毎ステップ比を出力します。この比がおよそ2を超えたら再構築します。2という基準はこの実験の値です。再構築が高価なコードなら基準を上げ、安価なら下げます。いずれにせよ「毎ステップ」も「一度だけ」も正解ではありません。
+- [FDM / FEM / FVM](/ja/posts/fdm-fem-fvm/)
+- [Delaunay](/ja/posts/2026-05-27-delaunay-bowyer-watson-empty-circumcircle/)

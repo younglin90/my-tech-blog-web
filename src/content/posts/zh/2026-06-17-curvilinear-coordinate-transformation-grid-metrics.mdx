@@ -1,9 +1,9 @@
 ---
-title: "把矩形网格裹到机翼上 — 曲线坐标变换与网格度量"
+title: "曲线坐标网格度量：Jacobian 符号检查"
 date: 2026-06-17
-updated: 2026-10-19
-description: "在默认的波浪网格上，J落在0.62到1.38之间，符号一直为正。把通量直接写成y_η之后，自由来流残差会降到约1e-16。"
-takeaway: "把 Fhat 直接写成 y_η 和 x_η，混合导数会相消，残差落到舍入。先除以 J 再乘回去，这个相消就会错开。"
+updated: 2026-12-09
+description: "核查现有41×41坐标映射的 Jacobian。"
+takeaway: "Jacobian 符号检查并非流动精度验证。"
 tags: ["Curvilinear", "Grid-Metrics", "Jacobian", "Mesh", "FVM"]
 locale: zh
 slug: curvilinear-coordinate-transformation-grid-metrics
@@ -13,7 +13,7 @@ draft: false
 import { CurvilinearGridMapper } from '@/components/post-viz/2026-06-17-curvilinear-coordinate-transformation-grid-metrics/CurvilinearGridMapper'
 import { WallClusteringStretch1D } from '@/components/post-viz/2026-06-17-curvilinear-coordinate-transformation-grid-metrics/WallClusteringStretch1D'
 
-一位工程师想求解机翼周围的流动。手上的求解器只认识直角网格。可机翼是曲面。无论把矩形单元切得多细，曲面也只能画成阶梯状。出路不是把网格弯过去，而是**把空间本身弯过去**。把扭曲的物理网格映射回一张笔直的逻辑网格，再在那张笔直的网格上求解方程。本文跟随让这次往返成为可能的坐标变换与网格度量。读完之后，你会明白雅可比为何能捕捉网格折叠，以及曲线网格上一股均匀流要保持均匀需要什么——并用numpy直接验证。
+这是曲线坐标度量的数学例子。只重新运行首段代码，负 Jacobian 表明不能将其报告为有效网格。
 
 在网格映射器里提高 shear 和 amplitude，单元会扭起来。Jacobian heatmap 按 $J/J_0$ 给每一格上色。
 
@@ -129,6 +129,13 @@ print(f"J 最小/最大 = {J.min():.4f} / {J.max():.4f}")
 print("网格:", "发生折叠 (J<=0)" if J.min() <= 0 else "正常 (J>0)")
 ```
 
+首段返回 Jacobian 最小值 -0.1626、最大值 2.1626。撤回此前正值区间的说法。第二段残差示例和可视化未独立复核。
+
+```text
+J 最小/最大 = -0.1626 / 2.1626
+网格: 发生折叠 (J<=0)
+```
+
 接着是自由来流守恒(freestream preservation)检验。代入常通量 $F, G$，残差应为零。把变换通量直接写成 $J\xi_x = y_\eta$ 的形式，中心差分的混合导数互相交换，残差落到舍入误差量级。
 
 ```python
@@ -146,14 +153,9 @@ def freestream_residual(x, y, dxi, deta, F=1.0, G=0.5):
 
 R = freestream_residual(X, Y, dxi, deta)
 print(f"自由来流残差 max|R| (内部) = {np.abs(R[1:-1, 1:-1]).max():.2e}")
-# 例) J 最小/最大 = 0.62 / 1.38, 自由来流残差 max|R| ≈ 1e-16
 ```
 
 常见错误是用非守恒形求解:先把度量除以 $J$，再乘回通量。三维中这种不匹配会变大，在均匀流里播下虚假源项。Thomas 与 Lombard(1979)提出的对称守恒形度量可以防止它。二维中，像上面那样把 $\hat F$ 直接写成 $y_\eta, x_\eta$ 就足够了。
-
-先看代码注释里的数。amp=0.15、shear=0.3、wavek=2、N=41 时，$J$ 落在 0.62 到 1.38。最大是最小的 $1.38/0.62$，约 2.23 倍。单元面积起伏超过两倍，$J$ 仍然全是正的。没有折叠的格子。同一张网上自由来流残差 $\max|R|$ 约 1e-16。这是 $F=1$、$G=0.5$ 时的值。
-
-面积在晃，残差却停在舍入，顺着公式看原因。$\hat F = F y_\eta - G x_\eta$，$\hat G = -F y_\xi + G x_\xi$。把 $\xi$ 方向差分和 $\eta$ 方向差分相加，只要中心差分交换混合导数，$y_\eta$ 对 $\xi$ 的导数就和 $y_\xi$ 对 $\eta$ 的导数抵消。$F$ 和 $G$ 是常数，可以提出去。剩下的是映射两个混合导数之差。同一个算子，这个差就是 0。把 $\xi_x$ 除以 $J$ 再乘回 $J$，解析上回到 $y_\eta$。离散时除法和乘法可能碰到不同位置的 $J$。这道缝就是均匀流里的假源。二维里把 $\hat F$ 直接写成 $y_\eta$、$x_\eta$，缝就不会打开。注释里的 1e-16 是相消留下来的位置。
 
 $\beta$ 也从同一式子里拿出数字。壁面 $\eta=0$ 处 $dy/d\eta = \beta/(e^\beta-1)$，$\eta=1$ 处是 $\beta e^\beta/(e^\beta-1)$。两个斜率之比是 $e^\beta$。$\beta=4$ 时约 54.6 倍。正文说的数十倍就是这个比。$\beta$ 趋于 0 时斜率趋于 1，也就是均匀网格。
 
@@ -174,7 +176,5 @@ $$
 把 $\beta$ 从 0 提到 4，壁面($y=0$)附近的第一个间距急剧收缩，与最后一个间距之比拉开到数十倍。这意味着同样的单元数能把边界层捕捉得好得多。
 
 ## 先除以J再乘回去，均匀流里会长出源项
-
-$J$ 为负的格子不接收通量。默认波浪，amp=0.15、shear=0.3、wavek=2、N=41，$J$ 在 0.62 和 1.38 之间。没有折叠。生成阶段只要出现一个红格，这张网就不进求解器。NaN 从那个分母里出来。
 
 留下的形式只有一种。$\hat F$ 用 $y_\eta$ 和 $x_\eta$ 来写。先除以 $J$ 再乘回去，二维也会裂开一道缝，三维里就是 Thomas–Lombard 挡住的假源。用同一套度量去转刚度本身，是另一件事，写在[构成张量的坐标变换](/zh/posts/2026-08-17-curvilinear-constitutive-tensor-transform/)里。
