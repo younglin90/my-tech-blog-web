@@ -18,13 +18,15 @@ Google's [site readiness guidance](https://support.google.com/adsense/answer/729
 
 - BVD featured example: the original claimed 4/76 selections, but actual standalone Python output is 0/76. Removed the incorrect expected-output comment, recorded literal stdout in all five locale files and clarified the same-profile experiment does not reproduce time integration or paper-level validation. Algorithm unchanged.
 
+- Dean flow: withdrew incorrect numerical validation claim and unsupported figures after static comparison of the stated fourth-order equation and second-order implementation. Replaced misleading animation with a conceptual schematic, corrected all five locale articles, and linked Dean's 1927 and 1928 original papers. No solver run performed.
+
 ## Technical prose pass
 
 Apply `technical-writing-style.md` to each of the 237 topic sets during the evidence audit. Maintain a readable, accurate editorial disclosure in About. No detector scores, fake personal anecdotes, or automatic synonym rewriting.
 
 ## Next review, in priority order
 
-1. Dean flow: unsupported convergence table/physical validity and inconsistent correlations. Verify against the original literature or explicitly remove unsupported quantitative claims.
+1. Dean flow: corrected; don't treat the revised conceptual note as a verified simulation.
 2. Inspect the four homepage featured examples and their evidence before promoting them as reproducible; compare displayed output with real runtime and reference solution.
 3. Review every flagged topic set, then unflagged sets. Read primary sources, check units and assumptions, verify safe standalone examples against independent reference, correct all translations, and record actual evidence per topic. Do not execute arbitrary snippets or externally dependent examples without review.
 4. Check rendered site, ownership meta, ads.txt, accessibility, navigation, static route behavior and review dashboard reason. Only request another review when actual quality work is complete.
