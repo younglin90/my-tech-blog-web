@@ -1,9 +1,9 @@
 ---
-title: "Jacobi 1万回でも消えない誤差を、V-サイクル10回で消す ― マルチグリッドの本当の秘密"
+title: "マルチグリッド V サイクル：収束しない例を読む"
 date: 2026-05-06
-updated: 2026-10-19
-description: "64セルの1D Poissonでは20ステップ後、Vサイクル残差は1e-10未満、同回数のJacobiは1e-2付近に止まります。"
-takeaway: "ω=2/3 なら最高周波の減衰は 1/3 で、Jacobi 80 回のあと残る 1e-2 は粗い格子へ渡す低周波です。"
+updated: 2026-12-09
+description: "64区間の例で実測残差と未検証の収束主張を区別します。"
+takeaway: "20回後も残差は6を超え、収束は確認されていません。"
 tags: ["Multigrid", "Krylov", "Numerical-Analysis", "Poisson", "Iterative-Solver"]
 locale: ja
 slug: 2026-05-06-multigrid-v-cycle-poisson-acceleration
@@ -12,99 +12,25 @@ draft: false
 
 import { MultigridVCycleConvergence } from '@/components/post-viz/2026-05-06-multigrid-v-cycle-poisson-acceleration/MultigridVCycleConvergence'
 
-## Jacobi 1万回が終わらない理由
+旧例は V サイクルの誤差伝達を説明する目的でした。緩和関数は重み付き Jacobi と記載されていましたが、実際は重みのない平均です。理論的な性能の検証ではありません。
 
-エンジニア B は 1024×1024 格子で圧力 Poisson を点 Jacobi で解いていました。200 秒たっても残差は同じ桁で揺れます。CFL は小さく、格子は直交です。コードは正しい。それでも Jacobi が決して消さない誤差があります。
+マルチグリッドは異なる空間スケールに対応する誤差を区別します。ただし下の出力は内部点の残差 RMS であり、真の解との誤差ではありません。同じ反復回数でも仕事量は異なります。残差履歴、実行時間、解誤差は別の指標です。
 
-同じ誤差でも格子が変われば周波数が変わります。V-サイクルはその一行から出ます。
-
-Pre/Post を 1 と 5 の間で動かすと、同じ 64 セル・同じゼロ右辺で V-サイクルの残差だけが急になり、緩和を足した利得はすぐ折れます。
-
-<MultigridVCycleConvergence />
-
-上のオレンジは Jacobi です。振動は収まり、大きな山は残ります。シアンの対数残差はほぼ直線で降り、オレンジは低周波の平坦線に捕まります。
-
-## 誤差の周波数 ― 早く死ぬものと永遠に生きるもの
-
-線形系 $A u = f$ を解いているとします。現在の近似 $u^{(k)}$ の誤差は
-
-$$
-e^{(k)} = u_{\text{exact}} - u^{(k)}
-$$
-
-一本のベクトルです。残差は $r^{(k)} = f - A u^{(k)} = A e^{(k)}$ です。
-
-重み付き Jacobi の誤差伝播では、Fourier モード $\sin(j \pi x)$ は一回の掃引で
-
-$$
-e^{(k+1)}_j = \left(1 - \omega + \omega \cos(j \pi h)\right) e^{(k)}_j
-$$
-
-だけ減衰します。$\omega$ は緩和係数、$j$ はモード番号、$h$ は格子間隔です。減衰係数の絶対値は次の表です。
-
-| モード | $j h$ | 減衰係数 ($\omega = 2/3$) |
-|---|---|---|
-| 最も振動的 | 1.0 | $\approx 1/3$ |
-| 中間 | 0.5 | $\approx 0.67$ |
-| 最も緩やか | $1/N$ | $\approx 1.0 - O(h^2)$ |
-
-短波長は一回で 1/3 に縮みます。長波長はほとんど動きません。Jacobi が消せないのは、格子全体に広がる滑らかな低周波です。
-
-## 粗い格子で見るとその低周波は高周波になる
-
-ここでマルチグリッドの判断が分かれます。$N$ セルで表現できる最長波長は $\lambda \sim N h$ です。同じ波長を $N/2$ セルへ移すと、新しい格子から見てセル数は半分です。短い波長に見えます。正確には、細かい格子の最低モードは粗い格子の中間モードです。中間モードはそこでの Jacobi がよく消します。
-
-もう一段粗くすれば、波長はさらに短くなります。$\log_2 N$ 段まで降りれば、すべてのモードはどこかで高周波になります。各段で Jacobi を数回ずつ回せば、理屈の上ではすべての誤差が消えます。低周波を反復法側に残して見比べる記録が [Jacobi から BiCGSTAB までの収束](/ja/posts/2026-04-22-cfd-linear-solvers-krylov/) です。
-
-## V-サイクル ― 降りて再び上る道
-
-この判断を手順にしたのが V-サイクルです。一回の中身は次です。
-
-1. **前平滑 (pre-smoothing)** — 細かい格子で Jacobi を $\nu_1$ 回。
-2. **残差** — $r_h = f_h - A_h u_h$。
-3. **制限 (restriction)** — $r_{2h} = R\, r_h$。残差を粗い格子へ移します。
-4. **再帰** — 粗い格子で $A_{2h} e_{2h} = r_{2h}$ を V-サイクルで解きます。十分小さければ直接解きます。
-5. **延長 (prolongation)** — $e_h = P\, e_{2h}$。補正を細かい格子へ上げます。
-6. **補正** — $u_h \leftarrow u_h + e_h$。
-7. **後平滑 (post-smoothing)** — 細かい格子で Jacobi を $\nu_2$ 回。
-
-降りるときは残差だけ、上るときは補正だけを持ちます。道は V の字です。一サイクルの費用は $O(N)$ です。細かい格子を一回掃く費用に、幾何級数で小さくなる項が足されるからです。一サイクルで残差はおよそ一桁落ちます。
-
-## 制限と延長 ― 二つの格子の為替レート
-
-二つの格子を結ぶ演算子は対でなければなりません。1D の vertex-centered 格子で最も単純な対は次です。
-
-**フルウェイティング制限:** 粗い点 $i$ の残差は、細かい点 $2i-1, 2i, 2i+1$ の加重平均です。
-
-$$
-r_{2h, i} = \frac{1}{4} r_{h, 2i-1} + \frac{1}{2} r_{h, 2i} + \frac{1}{4} r_{h, 2i+1}
-$$
-
-**線形延長:** 粗い点の真上はそのまま、間の点は両隣の平均です。
-
-$$
-e_{h, 2i} = e_{2h, i}, \qquad e_{h, 2i+1} = \frac{1}{2}\left(e_{2h, i} + e_{2h, i+1}\right)
-$$
-
-二つは転置の関係です($P = c R^T$、$c$ は格子比の定数)。V-サイクルの収束の保証にこの対が入っています。非対称な対は発散することがあります。
-
-## Python で追う 2 格子 V-サイクル
-
-1D Poisson $-u''(x) = f(x)$、$u(0)=u(1)=0$ を V-サイクルで解きます。64 セルから始めます。
+## 計算コード
 
 ```python
 import numpy as np
 
 class GridLevel:
-    """1 つの格子レベルの状態：解、右辺、格子間隔。"""
+    """State at one grid level: solution, RHS, spacing."""
     def __init__(self, n):
-        self.n = n              # セル数
+        self.n = n              # number of cells
         self.h = 1.0 / n
         self.u = np.zeros(n + 1)
         self.f = np.zeros(n + 1)
 
 def jacobi_relax(u, f, h, iters):
-    """1D Poisson 用の重み付き Jacobi。両端は Dirichlet ゼロ。"""
+    """Weighted Jacobi for 1D Poisson. Dirichlet zero at both ends."""
     n = len(u) - 1
     nxt = np.zeros_like(u)
     for _ in range(iters):
@@ -150,11 +76,11 @@ def v_cycle(u, f, h, n_pre=2, n_post=2):
     jacobi_relax(u, f, h, n_post)
     return u
 
-# --- 実行 ---
+# --- run ---
 n = 64
 h = 1.0 / n
 x = np.linspace(0, 1, n + 1)
-f = (np.pi ** 2) * np.sin(np.pi * x)   # 厳密解 u = sin(πx)
+f = (np.pi ** 2) * np.sin(np.pi * x)   # exact u = sin(pi x)
 
 u_jac = np.zeros(n + 1)
 u_mg = np.zeros(n + 1)
@@ -166,30 +92,41 @@ for k in range(20):
           f"v-cycle r={residual_norm(u_mg, f, h):.3e}")
 ```
 
-`step` 一回で Jacobi は 4 回、V-サイクルは細かい格子基準で 4 回(pre 2 + post 2)です。費用は近く、残差の落ち方は比べ物になりません。20 ステップ後、V-サイクルの残差は通常 $10^{-10}$ 未満、Jacobi は $10^{-2}$ 付近で止まります。
+```text
+step   0 | jacobi r=7.000e+00 v-cycle r=6.752e+00
+step   1 | jacobi r=6.967e+00 v-cycle r=6.953e+00
+step   2 | jacobi r=6.933e+00 v-cycle r=6.929e+00
+step   3 | jacobi r=6.900e+00 v-cycle r=6.896e+00
+step   4 | jacobi r=6.867e+00 v-cycle r=6.862e+00
+step   5 | jacobi r=6.833e+00 v-cycle r=6.829e+00
+step   6 | jacobi r=6.801e+00 v-cycle r=6.797e+00
+step   7 | jacobi r=6.768e+00 v-cycle r=6.764e+00
+step   8 | jacobi r=6.735e+00 v-cycle r=6.731e+00
+step   9 | jacobi r=6.703e+00 v-cycle r=6.699e+00
+step  10 | jacobi r=6.671e+00 v-cycle r=6.667e+00
+step  11 | jacobi r=6.639e+00 v-cycle r=6.635e+00
+step  12 | jacobi r=6.607e+00 v-cycle r=6.603e+00
+step  13 | jacobi r=6.575e+00 v-cycle r=6.571e+00
+step  14 | jacobi r=6.543e+00 v-cycle r=6.539e+00
+step  15 | jacobi r=6.512e+00 v-cycle r=6.508e+00
+step  16 | jacobi r=6.481e+00 v-cycle r=6.477e+00
+step  17 | jacobi r=6.449e+00 v-cycle r=6.445e+00
+step  18 | jacobi r=6.418e+00 v-cycle r=6.414e+00
+step  19 | jacobi r=6.387e+00 v-cycle r=6.384e+00
+```
 
-表の減衰は $\omega = 2/3$ で閉じます。最も速いモード $jh = 1$ は $\cos(\pi) = -1$ なので、係数は $1 - 2\omega = -1/3$ です。絶対値は表の $1/3$ と一致します。そのモードだけを十回緩和すると $(1/3)^{10} \approx 1.7 \times 10^{-5}$ まで死にます。中間モードは表の $\approx 0.67$ です。0.67 を 20 回掛けると $0.67^{20} \approx 3.3 \times 10^{-4}$ です。最も遅いモードは $1 - O(h^2)$ です。$N = 64$、$h = 1/64$ なら $h^2 = 1/4096 \approx 2.4 \times 10^{-4}$ です。一回で削れる量がその桁です。
+## 出力の解釈
 
-出力と噛み合います。step 一回の Jacobi は 4 回です。20 step なら 80 回です。残差は $10^{-2}$ 付近に残ると書いてあります。高周波は $1/3$ の減衰で、その前に死にます。残った $10^{-2}$ は表の低周波です。同じ 20 step の V-サイクルは細かい格子で pre 2 回と post 2 回、残差は通常 $10^{-10}$ 未満です。$10^{-2}$ と $10^{-10}$ の間は八桁です。
+2026-12-09の実行で V サイクル残差は最初6.752、次に6.953へ増えました。最後は Jacobi 6.387、V サイクル6.384です。旧記載の1e-10未満を撤回します。外側の一回当たりの計算量も同じではなく、実行速度の比較ではありません。
 
-最も粗い層は $n \le 4$ で Jacobi を 50 回です。64 セルは 64, 32, 16, 8, 4 と四回制限されます。フルウェイティングは $1/4$, $1/2$, $1/4$ です。粗い層の費用の和は $N/2 + N/4 + \cdots$ で、$N$ を超えません。V-サイクル 10 回はその和を十回まわす費用です。Jacobi の 1 万回とは、回数の桁が先に違います。
+下のブラウザ図は別の教育用例であり、上の Python 実行の再現として検証していません。
 
-最も遅いモードに同じ式を入れます。$N = 64$、$jh = 1/N$、$\omega = 2/3$ なら減衰は約 $0.9992$ です。一覧の 80 回を掛けても約 $0.94$ です。一桁削るのに約 2900 回かかります。$N = 1024$ に同じ式を入れると減衰は約 $0.999997$ で、一桁に約 $7.3 \times 10^{5}$ 回です。1 万回掛けてもそのモードは約 $0.97$ に残ります。1024×1024 で 200 秒、残差が同じ桁にいた場所と同じです。この式は 1D の重み付き Jacobi です。エンジニアの格子は 2D でした。一サイクルで一桁落ちる V-サイクルなら、その遅いモードを掃引が動かさない仕事を、およそ十回で進めます。
+<MultigridVCycleConvergence />
 
-$0.9992$ は測った残差ではありません。表の式を最も遅いモードに入れた値です。80 回掛けても動くのはおよそ 6% です。20 ステップ後に $10^{-2}$ 付近と書かれた Jacobi の残差は、減衰 $1/3$ の速いモードが先に死んだあと、1 に近い係数だけが残ったときの姿です。$N = 1024$ では同じ係数が 1 万回のあと約 $0.97$ を残すので、桁は動きません。V-サイクルが 1 回でおよそ一桁落とすという見積もりと、この 1 に近い係数は別の時間スケールです。
+## 参考資料
 
-## それでも常に速いとは限らない ― 二つの罠
+[Reference](https://www.netlib.org/templates/templates.html)
 
-V-サイクルは魔法ではありません。実務でよく折れる場所が二つあります。
+関連：[線形ソルバーの残差と停止条件](/ja/posts/2026-04-22-cfd-linear-solvers-krylov/)
 
-**粗い係数。** 異方性、あるいは係数が跳ぶ Poisson では Jacobi は適切な smoother になりません。$-\nabla \cdot (k(x) \nabla u) = f$ で $k$ が桁で跳ぶと、標準 V-サイクルは残差をどこかの桁に止めます。対処は line-Jacobi、整列格子、あるいは代数的マルチグリッド(AMG)です。格子ではなく行列から階層を作ります。
-
-**非整合な格子。** 非構造格子や AMR では fine から coarse への対応が自明ではありません。agglomeration multigrid は fine セルを束ねて coarse セルを定義し、制限は体積加重平均、延長はセル中心の補間を使います。実装は重いですが、OpenFOAM の GAMG がこの方式です。
-
-収束率が格子独立になるには、smoother と演算子と格子比の三つが揃う必要があります。一つでもずれると、反復回数は格子サイズとともに少しずつ増えます。そのとき W-サイクルか F-サイクルを見ます。
-
-## 標準 V-サイクルを下ろす場所
-
-$k$ が桁で跳ぶなら、標準 Jacobi は smoother ではありません。残差はどこかの桁に捕まります。line-Jacobi か AMG へ乗り換えます。引き伸ばした境界層でのその乗り換えを書いたのが [ラインレット前処理](/ja/posts/2026-07-31-linelet-preconditioner-stretched-grid/) です。
-
-非構造や AMR では、添字を半分にして coarse を作れません。OpenFOAM の GAMG はセルを束ねます。反復回数が $N$ に沿って増えるなら W-サイクルか F-サイクルです。64 セル、$n \le 4$ での Jacobi 50 回、20 ステップの $10^{-10}$ 対 $10^{-2}$ は、整列した 1D Poisson で読んだ数字です。
+[FDM · FEM · FVM](/ja/posts/fdm-fem-fvm/)

@@ -1,96 +1,23 @@
 ---
-title: "When Gradients Go Wrong on Skewed Meshes — Green–Gauss vs. Weighted Least-Squares Reconstruction"
+title: "Weighted least-squares gradients: checking linear and curved fields"
 date: 2026-07-17
-updated: 2026-10-19
-description: "On a flat cell, Green–Gauss can swing the gradient nearly sideways. Distance-weighted least squares cuts the curved-field error from 0.0293 to 0.0222."
+updated: 2026-12-09
+description: "Compare analytical gradients and errors under two weighting choices."
 tags: ["FVM", "Gradient-Reconstruction", "Least-Squares", "Unstructured", "OpenFOAM"]
 locale: en
 slug: least-squares-gradient-reconstruction-unstructured
-takeaway: "A linear field stays exact to six decimals on a messy stencil. A curved field still needs n=1, or one far neighbor drags the fitted plane."
+takeaway: "Linear reproduction and nonlinear-field error are different verification tests."
 draft: false
 ---
 
 import { LeastSquaresGradientLab } from '@/components/post-viz/2026-07-17-least-squares-gradient-reconstruction-unstructured/LeastSquaresGradientLab'
 import { StencilConditioningExplorer } from '@/components/post-viz/2026-07-17-least-squares-gradient-reconstruction-unstructured/StencilConditioningExplorer'
 
-The residuals leaned over in a strange way, then blew up. Digging through the logs, I found one cell near the wall where the temperature gradient pointed almost perpendicular to the real one. I looked at the mesh: that one cell was oddly flat. The values were fine. The method that builds the gradient had tripped over the shape of the mesh.
+The example estimates a least-squares gradient on irregular neighbor points and compares linear and curved functions with their analytical gradients. Linear reproduction requires a stencil with independent directions; it does not hold for arbitrary degenerate point arrangements.
 
-In the finite volume method (FVM), the cell gradient feeds the diffusion flux, second-order reconstruction, and the limiter. Cell-center values alone are not enough. You have to gather neighbor information to estimate $\nabla\phi_C$. Two estimates sit on the table: Green–Gauss and least-squares. The run below shows where distortion swings one of them, and what the distance weight pulls back.
+A linear function has a position-independent gradient, making its two components directly checkable. A curved function contains higher-order variation. The two reported errors are Euclidean norms on the selected point arrangement; they do not determine spatial order.
 
-Drop anisotropy to about 0.2 and the stencil flattens. Raise the weight exponent from 0 to 1 and the orange arrow swings back toward the green truth.
-
-<LeastSquaresGradientLab />
-
-Raise curvature κ at the same time and the gap between the arrows opens. On a flat stencil, watch whether the weight restores the direction.
-
-## Green–Gauss: wrap the cell in faces and average
-
-Apply the divergence theorem directly to the cell. Turn the volume integral into a face integral.
-
-$$
-\nabla \phi_C = \frac{1}{V_C} \sum_{f} \phi_f \, \mathbf{n}_f \, A_f
-$$
-
-$V_C$ is the cell volume, $\mathbf{n}_f$ is the outward face normal, $A_f$ is the face area, and $\phi_f$ is the value on the face.
-
-You cannot know the face value $\phi_f$ directly. You interpolate it from cell-center values. The most common linear interpolation looks like this.
-
-$$
-\phi_f = g_f\, \phi_C + (1 - g_f)\, \phi_N
-$$
-
-$g_f$ is a weight set by the distance ratio from the face to the neighbor center $N$. It is cheap and intuitive. On structured meshes it gives second-order accuracy.
-
-## Skewed meshes shake Green–Gauss
-
-The trouble hides in $g_f$. Linear interpolation assumes the face center and the two cell centers all lie on one straight line. On unstructured meshes that assumption almost always breaks.
-
-When the face center strays off the line joining the two cell centers ($\text{skewness}$), the interpolated $\phi_f$ becomes biased. If cells are flat or neighbor sizes differ a lot, the bias grows. This error accumulates over iterations. In the end the gradient points the wrong way.
-
-Adding a correction term eases it. But the correction needs a gradient again. That creates a loop. Iterative correction is expensive, and if the distortion is severe, convergence slows down.
-
-## Least-squares: fit a plane to the neighbors
-
-Change the idea. Skip the face entirely. Fit a single plane straight to the value distribution around cell $C$.
-
-If neighbor $k$ sits at offset $\mathbf{d}_k = \mathbf{x}_k - \mathbf{x}_C$, the linear approximation is $\phi_k \approx \phi_C + \nabla\phi_C \cdot \mathbf{d}_k$. Minimize the squared sum of this error over all neighbors.
-
-$$
-\min_{\nabla\phi_C} \sum_k w_k \left( \phi_k - \phi_C - \nabla\phi_C \cdot \mathbf{d}_k \right)^2
-$$
-
-$w_k$ is a per-neighbor weight. Differentiate and set to zero, and you get the normal equations.
-
-$$
-\left( \sum_k w_k\, \mathbf{d}_k \mathbf{d}_k^{\mathsf T} \right) \nabla\phi_C = \sum_k w_k \left( \phi_k - \phi_C \right) \mathbf{d}_k
-$$
-
-In two dimensions this is a $2\times2$ system. Written out, it looks like this.
-
-$$
-\begin{pmatrix} \sum w\, d_x^2 & \sum w\, d_x d_y \\[2pt] \sum w\, d_x d_y & \sum w\, d_y^2 \end{pmatrix}
-\begin{pmatrix} \partial_x\phi \\[2pt] \partial_y\phi \end{pmatrix}
-=
-\begin{pmatrix} \sum w\, \Delta\phi\, d_x \\[2pt] \sum w\, \Delta\phi\, d_y \end{pmatrix}
-$$
-
-$\Delta\phi = \phi_k - \phi_C$. The left-hand matrix depends only on neighbor placement. You can compute it once per cell and store it. The upside is large. There is no face-interpolation assumption. It is insensitive to distortion. With three or more neighbors it always has a solution.
-
-The face interpolation breaks in the same place as [Green–Gauss versus least squares on a skewed cell](/en/posts/2026-05-11-gradient-recon-green-gauss-vs-least-squares/). Three neighbors are enough to solve the normal equations, but if those three sit on a line the transverse answer is empty.
-
-## Weight by distance
-
-The weight $w_k$ decides the accuracy. A common choice is the inverse distance.
-
-$$
-w_k = \frac{1}{\lvert \mathbf{d}_k \rvert^{\,n}}
-$$
-
-With $n=0$, every neighbor counts equally. A far neighbor has a large value difference, and with it a large curvature error. That neighbor pulls the plane fit. Raise $n$ to 1 and the far neighbor loses its voice. Weight shifts to nearby neighbors, where the local linear assumption holds well. For inviscid problems, $n=1$ is the usual choice. It cuts the far neighbor's vote and trims the curvature error.
-
-## Python — exact on linear fields, weighted on curved ones
-
-We confirm the power of least-squares in two parts. First, reconstruct the gradient of the linear field $\phi = 1.3x - 0.7y + 2$ on a randomly scattered stencil. In theory the error should be zero. Next, on the curved surface $\phi = e^{0.7x}\cos(0.9y)$, we pit the unweighted case against $n=1$ weighting.
+## Calculation
 
 ```python
 import numpy as np
@@ -127,8 +54,6 @@ for n in (0.0, 1.0):
 print(f"curved field   true = ({gt[0]:+.3f}, {gt[1]:+.3f})")
 ```
 
-The output comes out like this.
-
 ```text
 linear field   LSQ = (+1.300000, -0.700000)   exact = (+1.300000, -0.700000)
 curved field   n=0  LSQ = (+0.885, +0.200)   |error| = 0.0293
@@ -136,18 +61,20 @@ curved field   n=1  LSQ = (+0.891, +0.205)   |error| = 0.0222
 curved field   true = (+0.911, +0.213)
 ```
 
-On a linear field the stencil can be as twisted as you like and the gradient is still good to six decimals. The printout (+1.300000, -0.700000) is that value. A linear function matches the dot product of offset and gradient at every neighbor, so the irregular point (0.90, 0.15) adds nothing to the error. Distortion does not shove the answer on this field.
+## Interpreting the output
 
-A curved field does. The true gradient is (+0.911, +0.213). At n=0 the reconstruction (+0.885, +0.200) is short by 0.026 in x and 0.013 in y. At n=1, (+0.891, +0.205) is short by 0.020 and 0.008. The norm drops from 0.0293 to 0.0222. The gap, 0.0071, is about 24 percent, the one-quarter cut. The far neighbor (0.90, 0.70) has components much larger than the 0.1 scale of the five near points. At n=0 that point votes with the same weight as the rest. At n=1 distance cuts its vote.
+The 2026-12-09 run matched the linear reference to displayed precision. Errors of 0.0293 and 0.0222 on the curved field match the previous output. This is one synthetic stencil; it establishes neither a universal benefit of distance weighting nor a direct comparison with Green–Gauss.
 
-## When the neighbors line up, do not trust the inverse
+The browser illustration is a separate teaching example; it has not been verified as a reproduction of the Python run above.
 
-Least-squares being robust to distortion does not make it a cure-all. The left-hand matrix $M = \sum w_k \mathbf{d}_k \mathbf{d}_k^{\mathsf T}$ can become ill-conditioned. When the neighbors line up along a single straight line, $M$ approaches singular. The gradient is well determined along the stencil direction, but almost free in the transverse direction. The condition number explodes.
-
-Push Collinearity toward 0.9 and the neighbors bunch into one line. cond(M) jumps from the tens to infinity.
+<LeastSquaresGradientLab />
 
 <StencilConditioningExplorer />
 
-The long thin axis of the ellipse is the axis the gradient cannot pin down. Boundary-layer cells pressed to the wall look like that. The diagonal entries are sums of squared offsets, so a stencil stretched one way leaves the other diagonal empty. On a boundary cell the neighbors sit on the fluid side. Adding the neighbor across the wall, or a face center, fills a little of that empty axis and the condition number drops. If the mesh is fixed, $M$ does not care that the velocity field changed. Store the inverse, or the QR factorization, instead of rebuilding it every step. The exponent $n$ is a problem choice. When the viscous term is large, $n=2$ is sometimes the better one.
+## Reference
 
-[Moving least squares rebuilds that weight neighbor by neighbor](/en/posts/2026-06-01-mls-meshless-gradient-reconstruction/). Green–Gauss is cheap and weak to skew. Weighted least squares handles skew, until the stencil collapses onto a line and the matrix goes bad first. Before picking a method, check whether that cell's neighbors actually span the plane.
+[Reference](https://numpy.org/doc/stable/reference/routines.linalg.html)
+
+Related: [linear solver residuals and stopping conditions](/en/posts/2026-04-22-cfd-linear-solvers-krylov/)
+
+[FDM · FEM · FVM](/en/posts/fdm-fem-fvm/)
