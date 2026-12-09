@@ -1,0 +1,184 @@
+---
+title: "Does a Longer Fin Remove More Heat? Tip Condition, a = h/(mk), and the Biot Number"
+date: 2026-12-10
+description: "Using the uniform-fin analytical solution and a finite-volume check, we find when extra fin length stops helping and why that regime lies outside the 1D fin model."
+tags: ["Extended-Surface", "Heat-Transfer", "Biot-Number", "FVM", "Analytical-Solution"]
+locale: en
+slug: 2026-12-10-pin-fin-tip-biot-length
+takeaway: "With a convective tip, fin heat rate is independent of length at a = h/(mk) = 1 and drops with length for a > 1, but there the radial Biot number 2a² is at least 2, so the 1D fin assumption has already failed."
+draft: false
+---
+import { FinHeatLeakLab } from '@/components/post-viz/2026-12-10-pin-fin-tip-biot-length/FinHeatLeakLab'
+import { FinLengthFvmRace } from '@/components/post-viz/2026-12-10-pin-fin-tip-biot-length/FinLengthFvmRace'
+
+The analytical solution for a fin (a protrusion that adds surface area for convective cooling) hides one odd case. With convection at the tip, setting $h/(mk)=1$ makes the heat rate independent of fin length. Above that value, a longer fin removes less heat. This post derives where that condition comes from and checks the formula with a short finite-volume (FVM) code. It then shows, with numbers, that this "counterproductive" regime sits outside the range where the 1D fin model is valid.
+
+Insulation raises a similar question. The [critical insulation radius of a cylinder](/en/posts/2026-11-24-critical-insulation-radius-cylinder/) showed that adding material can increase heat loss. Fins ask the mirror question: when does material added to shed heat stop doing its job?
+
+## Energy balance on a single fin
+
+The textbook starting point (S.P. Jang, Heat Transfer, Section 3.6) is an energy balance on a slice $dx$. Conduction entering through the cross-section $A_c$ either leaves through the next face or escapes to the air through the perimeter $P$. With constant conductivity $k$, constant convection coefficient $h$ and a uniform cross-section:
+
+$$
+\frac{d^2\theta}{dx^2} - m^2\theta = 0, \qquad m^2 = \frac{hP}{kA_c}, \qquad \theta = T - T_\infty
+$$
+
+$\theta$ is the excess temperature over the ambient air, and $m$ is the inverse length scale over which temperature decays along the fin. The general solution is $C_1 e^{mx} + C_2 e^{-mx}$, with $\theta=\theta_b$ fixed at the base $x=0$.
+
+The second boundary condition decides the outcome. If the tip at $x=L$ also convects to the air, $h\theta(L) = -k\,d\theta/dx|_{L}$. Solving for the constants gives the fin heat rate:
+
+$$
+q_f = \sqrt{hPkA_c}\,\theta_b\,\frac{\sinh mL + a\cosh mL}{\cosh mL + a\sinh mL}, \qquad a = \frac{h}{mk}
+$$
+
+$a$ is the ratio of tip convective conductance to the fin's internal conductance. For an adiabatic tip ($a=0$) the fraction reduces to $\tanh mL$.
+
+## At a = 1 the fraction equals one
+
+Plug $a=1$ into the fraction and numerator equals denominator. The heat rate is $q_f = \sqrt{hPkA_c}\,\theta_b$ for any length. For $a>1$ the fraction starts at $a$ when $L=0$ and decays to 1 as $L\to\infty$. The longer the fin, the less it removes.
+
+Without the fin, the same spot would transfer $hA_c\theta_b$. The ratio is the fin effectiveness $\varepsilon_f$, and for a long fin $\varepsilon_f \to \sqrt{kP/(hA_c)} = 1/a$. So $a<1$ is the same statement as "the fin pays off."
+
+Adjust $a$ and $mL$ in the simulation below. Yellow particles are heat conducted inside the fin, blue ones leave through the side, pink ones through the tip.
+
+<FinHeatLeakLab />
+
+With the aluminum preset ($a=0.025$), most heat leaves through the sides near the base, and the right-hand curve flattens once $mL$ exceeds 3. Switch to $a=2$ and the curve drops below the "no fin" line. Watch the Bi badge turn red at the same moment.
+
+## One number, two names
+
+For a pin fin, $P/A_c = 4/D$, so $a^2 = hD/(4k)$. In terms of the radial Biot number (ratio of internal conduction resistance to surface convection resistance) $Bi_r = hr/k$:
+
+$$
+Bi_r = \frac{h(D/2)}{k} = 2a^2
+$$
+
+The 1D fin model assumes uniform temperature across each cross-section. As with the lumped-capacitance criterion in the same textbook, that holds for $Bi_r \lesssim 0.1$, which means $a \lesssim 0.22$. At $a=1$, $Bi_r=2$. The point where the analytical fin becomes "neutral" lies where the model no longer holds.
+
+The textbook does not spell this out. Read in isolation, the formula invites the conclusion that "a thick low-conductivity fin gains nothing from length." In reality the temperature gradient within the cross-section is large and a 2D conduction analysis is required. The 1D value has no quantitative basis in that regime.
+
+## Code: analytical solution and FVM side by side
+
+We compare three cases: a 5 mm aluminum pin ($k=200$), and an 8 mm plastic pin ($k=0.2$) at $h=100$ and $h=400$ W/m²K. The two plastic cases are chosen to give $a=1$ and $a=2$. The numerical solution is a cell-centered FVM. The base face uses a Dirichlet condition at half-cell distance; the tip combines half-cell conduction and convection as series resistances.
+
+```python
+import numpy as np
+
+def fin_fvm(k, D, h, L, N, theta_b=50.0):
+    """Pin fin, convective tip: cell-centered FVM, returns base heat rate [W]."""
+    A, P = np.pi * D**2 / 4, np.pi * D
+    dx = L / N
+    G = k * A / dx                      # conductance between neighbouring cells
+    Gb = k * A / (dx / 2)               # base face -> first cell
+    Gt = 1.0 / (dx / (2 * k * A) + 1.0 / (h * A))  # last cell -> tip -> air
+    M = np.zeros((N, N)); rhs = np.zeros(N)
+    for i in range(N):
+        diag = h * P * dx
+        if i > 0:     M[i, i-1] = -G; diag += G
+        else:         diag += Gb; rhs[i] += Gb * theta_b
+        if i < N-1:   M[i, i+1] = -G; diag += G
+        else:         diag += Gt
+        M[i, i] = diag
+    th = np.linalg.solve(M, rhs)
+    return Gb * (theta_b - th[0])
+
+def fin_exact(k, D, h, L, theta_b=50.0, tip="conv"):
+    A, P = np.pi * D**2 / 4, np.pi * D
+    m = np.sqrt(h * P / (k * A)); Mq = np.sqrt(h * P * k * A) * theta_b
+    if tip == "adiabatic":
+        return Mq * np.tanh(m * L)
+    a = h / (m * k)
+    return Mq * (np.sinh(m*L) + a*np.cosh(m*L)) / (np.cosh(m*L) + a*np.sinh(m*L))
+
+cases = {"aluminum": (200.0, 0.005, 100.0),
+         "plastic":  (0.2,   0.008, 100.0),
+         "plastic-h400": (0.2, 0.008, 400.0)}
+
+print("all fins: base excess temperature 50 K, length L = 3/m")
+print("case          a=h/(mk)  Bi_r=hr/k  q_bare[W]  q_fin[W]  effectiveness")
+for name, (k, D, h) in cases.items():
+    A, P = np.pi*D**2/4, np.pi*D
+    m = np.sqrt(h*P/(k*A)); a = h/(m*k); L = 3.0/m
+    q = fin_exact(k, D, h, L); qb = h*A*50.0
+    print(f"{name:13s} {a:8.3f}  {h*D/2/k:9.4f}  {qb:9.4f}  {q:8.4f}  {q/qb:8.3f}")
+
+print("\nFVM vs exact, aluminum, L = 3/m")
+k, D, h = cases["aluminum"]; m = np.sqrt(4*h/(k*D)); L = 3.0/m
+qe = fin_exact(k, D, h, L); prev = None
+for N in (10, 20, 40, 80):
+    err = abs(fin_fvm(k, D, h, L, N) - qe) / qe
+    rate = "" if prev is None else f"  order {np.log2(prev/err):.2f}"
+    print(f"N={N:3d}  rel.err={err:.3e}{rate}")
+    prev = err
+
+print("\nLength sweep: q_fin / q_fin(L=0.5/m)")
+print("m*L     aluminum  plastic  plastic-h400")
+for mL in (0.5, 1.0, 2.0, 3.0, 5.0):
+    row = []
+    for name, (k, D, h) in cases.items():
+        m = np.sqrt(4*h/(k*D))
+        row.append(fin_exact(k, D, h, mL/m) / fin_exact(k, D, h, 0.5/m))
+    print(f"{mL:4.1f}   " + "  ".join(f"{r:8.3f}" for r in row))
+
+print("\nCorrected length Lc = L + D/4 (adiabatic tip) vs convective tip")
+for name, (k, D, h) in cases.items():
+    m = np.sqrt(4*h/(k*D)); L = 1.0/m
+    qc = fin_exact(k, D, h, L); qa = fin_exact(k, D, h, L + D/4, tip="adiabatic")
+    print(f"{name:13s} rel.err={abs(qa-qc)/qc:.3e}")
+```
+
+```text
+all fins: base excess temperature 50 K, length L = 3/m
+case          a=h/(mk)  Bi_r=hr/k  q_bare[W]  q_fin[W]  effectiveness
+aluminum         0.025     0.0013     0.0982    3.9085    39.812
+plastic          1.000     2.0000     0.2513    0.2513     1.000
+plastic-h400     2.000     8.0000     1.0053    0.5035     0.501
+
+FVM vs exact, aluminum, L = 3/m
+N= 10  rel.err=1.117e-02
+N= 20  rel.err=2.826e-03  order 1.98
+N= 40  rel.err=7.088e-04  order 2.00
+N= 80  rel.err=1.774e-04  order 2.00
+
+Length sweep: q_fin / q_fin(L=0.5/m)
+m*L     aluminum  plastic  plastic-h400
+ 0.5      1.000     1.000     1.000
+ 1.0      1.603     1.000     0.855
+ 2.0      2.005     1.000     0.791
+ 3.0      2.067     1.000     0.783
+ 5.0      2.076     1.000     0.782
+
+Corrected length Lc = L + D/4 (adiabatic tip) vs convective tip
+aluminum      rel.err=2.728e-06
+plastic       rel.err=3.597e-02
+plastic-h400  rel.err=9.085e-02
+```
+
+Run the code above directly in your browser. Press Play to re-solve the FVM while $mL$ grows from 0.1 in steps of 0.05.
+
+<FinLengthFvmRace />
+
+At the defaults (aluminum, N=10, sweep to $mL=3$) the readout matches the output block: 3.9085 W, ε = 39.81, rel.err 1.117e-02, order 1.98. Raising N cuts the error by four per doubling. With the plastic presets the FVM dots and the exact curve lie flat above or below the "no fin" line. That shows two 1D computations agree, not that a real fin behaves this way.
+
+## Reading the table
+
+**Effectiveness 39.8, 1.000, 0.501.** The aluminum fin removes about 40 times as much heat as the bare base area. At $mL=3$ it is nearly at its $1/a = 40$ limit. The plastic cases match $1/a$ values of 1 and 0.5. Their rows, however, show $Bi_r$ of 2 and 8.
+
+**Second-order FVM.** Each doubling of the cell count cuts the relative error to exactly one quarter (order 2.00). That confirms the base and tip treatments do not degrade the order. It verifies that the 1D equation was solved correctly; it does not validate the 1D assumption itself.
+
+**Length sweep.** Aluminum already reaches about 97% (2.005/2.076) of its $mL=5$ heat rate at $mL=2$. Making it 2.5 times longer gains only 3.5%. This saturation is why fin design treats $mL \approx 2$–3 as an economical length. The plastic $a=1$ column stays at 1.000, and the $a=2$ column falls to 0.782.
+
+**Corrected length $L_c = L + D/4$.** This approximation swaps the convective tip for an adiabatic one and adds the tip area as extra length. For aluminum the relative error is $2.7\times10^{-6}$, effectively exact. It grows to 3.6% at $a=1$ and 9.1% at $a=2$. This approximation is also a tool for $a \ll 1$ only.
+
+## What this calculation leaves out
+
+- $h$ is uniform over the fin. In real natural or forced convection, $h$ differs between base and tip.
+- No radiation between fins, no array interference, no base contact resistance. The textbook's overall surface efficiency $\eta_o$ handles arrays, but it is not in this code.
+- The two plastic cases with $Bi_r > 0.1$ were not compared against a 2D (axisymmetric) conduction solution. The 0.2513 W and 0.5035 W in the table are 1D formula values, not measurements or multidimensional results.
+- Every number here is executed output of the code above. No figures are quoted from the textbook.
+
+The [thin-film phonon boundary scattering post](/en/posts/2026-12-03-thin-film-phonon-boundary-scattering/) on this blog also probes the limits of continuum conduction. That post covers a length scale that is too small; this one covers a cross-section Biot number that is too large.
+
+## The first number to check on a fin calculation
+
+Computing $a = h/(mk)$ settles three things at once: the long-fin effectiveness ceiling $1/a$, the validity of the 1D assumption through $Bi_r = 2a^2$, and the accuracy of the corrected-length approximation. If a fin analysis concludes that "extra length does nothing," check $Bi_r$ before changing the design. That conclusion most likely came from a regime where the 1D model does not apply.

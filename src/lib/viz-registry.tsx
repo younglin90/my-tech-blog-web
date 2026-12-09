@@ -86,6 +86,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "ExponentFitNoiseBench": lazyViz(() => import("@/components/post-viz/2026-09-01-poiseuille-fourth-power-diameter/ExponentFitNoiseBench").then((m) => ({ default: m.ExponentFitNoiseBench }))),
   "FaceLoopCacheRace": lazyViz(() => import("@/components/post-viz/2026-12-07-cell-ordering-cache-misses/FaceLoopCacheRace").then((m) => ({ default: m.FaceLoopCacheRace }))),
   "FiberSectionTiltSweepRace": lazyViz(() => import("@/components/post-viz/2026-12-08-inclined-load-neutral-axis-rotation/FiberSectionTiltSweepRace").then((m) => ({ default: m.FiberSectionTiltSweepRace }))),
+  "FinHeatLeakLab": lazyViz(() => import("@/components/post-viz/2026-12-10-pin-fin-tip-biot-length/FinHeatLeakLab").then((m) => ({ default: m.FinHeatLeakLab }))),
+  "FinLengthFvmRace": lazyViz(() => import("@/components/post-viz/2026-12-10-pin-fin-tip-biot-length/FinLengthFvmRace").then((m) => ({ default: m.FinLengthFvmRace }))),
   "FluxRegisterLedger": lazyViz(() => import("@/components/post-viz/2026-08-10-amr-tagging-and-refluxing/FluxRegisterLedger").then((m) => ({ default: m.FluxRegisterLedger }))),
   "ForceMomentBudgetDial": lazyViz(() => import("@/components/post-viz/2026-07-27-lbm-forcing-term-guo-shan-chen-edm/ForceMomentBudgetDial").then((m) => ({ default: m.ForceMomentBudgetDial }))),
   "ForceMomentLockLadder": lazyViz(() => import("@/components/post-viz/2026-09-30-lbm-forcing-term-third-moment-limit/ForceMomentLockLadder").then((m) => ({ default: m.ForceMomentLockLadder }))),
