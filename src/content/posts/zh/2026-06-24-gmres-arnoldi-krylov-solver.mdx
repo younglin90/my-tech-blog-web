@@ -1,9 +1,9 @@
 ---
-title: "不求逆也能解 — GMRES 与 Arnoldi 子空间"
+title: "GMRES 与 Arnoldi：估计残差和重算残差"
 date: 2026-06-24
-updated: 2026-10-19
-description: "这次计算里，40×40 的 Poisson 问题上，1600 个未知数用 78 次矩阵向量积把残差降到 8.74e-11。"
-takeaway: "Givens 残差 8.74e-11 与真实残差 9.02e-11 对得上。曲线一旦走平，先看预处理，而不是重启长度。"
+updated: 2026-12-09
+description: "在40×40 Poisson 示例120次迭代后核对残差及容差是否达到。"
+takeaway: "达到迭代上限不等于已经收敛。"
 tags: ["Krylov", "GMRES", "Arnoldi", "Linear-Solver", "Preconditioning"]
 locale: zh
 slug: gmres-arnoldi-krylov-solver
@@ -13,7 +13,7 @@ draft: false
 import { GmresConvergenceLab } from '@/components/post-viz/2026-06-24-gmres-arnoldi-krylov-solver/GmresConvergenceLab'
 import { ArnoldiHessenbergViz } from '@/components/post-viz/2026-06-24-gmres-arnoldi-krylov-solver/ArnoldiHessenbergViz'
 
-一位同事的隐式求解器因内存耗尽而崩溃了。他想对五百万网格的雅可比矩阵做 LU 分解，64GB 瞬间被填满。矩阵巨大，而其中绝大部分是零。可直接法却会把那些零重新填满（fill-in）。本文从头追踪 GMRES——一种从不对矩阵求逆、只用矩阵向量乘积逼近解的方法。我们用 Arnoldi 迭代堆叠正交基，用一个很小的最小二乘问题压缩残差，再用 Givens 旋转免费读出收敛，并在 Python 的 2D Poisson 求解器中逐一验证。
+GMRES 是降低线性方程组残差的迭代方法。本文检查 Arnoldi 正交基与小型最小二乘问题得到的估计残差是否与重新计算的残差一致。
 
 把列数调高后，左侧 Hessenberg 在第一条次对角线以下保持为 0，右侧 Gram 矩阵 $Q^{\top}Q$ 的非对角也停在 0 附近。
 
@@ -23,9 +23,9 @@ import { ArnoldiHessenbergViz } from '@/components/post-viz/2026-06-24-gmres-arn
 
 ## 面对大型稀疏矩阵，直接法会崩溃
 
-有限体积离散化生成的稀疏矩阵，每个网格只有几个非零元。一百万网格对应 $10^6 \times 10^6$ 的矩阵，但每行只填了五到七个元素。直接法（高斯消元、LU 分解）会破坏这种结构。消元过程中，原本为零的位置会被填上（fill-in）。内存膨胀到接近网格数的平方。
+稀疏矩阵直接分解时，原本为零的元素可能变为非零。额外内存取决于矩阵结构及消元顺序。
 
-迭代法做出另一种承诺。它从不直接触碰矩阵 $A$，只使用"用 $A$ 乘一个向量"的运算。在 CFD 代码里，这个运算就等同于一次残差扫描。你甚至无需存储矩阵。这正是无矩阵（matrix-free）GMRES 的起点。
+无矩阵 GMRES 使用矩阵向量乘积算子而不存储矩阵本身，但仍需存储正交基。
 
 ## Krylov 子空间 — 仅靠矩阵向量乘积搭起的梯子
 
@@ -108,22 +108,22 @@ $$
 import numpy as np
 
 def build_poisson_2d(nx, ny):
-    """五点格式拉普拉斯算子 (-Laplacian)，以无矩阵算子形式返回。"""
-    h2 = 1.0 / ((nx + 1) * (ny + 1))  # 单位正方形网格间距^2 的近似
+    """5-point stencil Laplacian (-Laplacian), returned as a matrix-free operator."""
+    h2 = 1.0 / ((nx + 1) * (ny + 1))  # grid spacing^2 on the unit square (approx)
 
     def operator(vec):
         u = vec.reshape(ny, nx)
         out = 4.0 * u
-        out[:, 1:]  -= u[:, :-1]   # 左邻
-        out[:, :-1] -= u[:, 1:]    # 右邻
-        out[1:, :]  -= u[:-1, :]   # 下邻
-        out[:-1, :] -= u[1:, :]    # 上邻
+        out[:, 1:]  -= u[:, :-1]   # left neighbor
+        out[:, :-1] -= u[:, 1:]    # right neighbor
+        out[1:, :]  -= u[:-1, :]   # bottom neighbor
+        out[:-1, :] -= u[1:, :]    # top neighbor
         return (out / h2).ravel()
 
     return operator
 
 def apply_givens(h_col, cs, sn, j):
-    """对第 j 列施加之前的旋转，并计算新的旋转。"""
+    """Apply previous rotations to column j and compute the new rotation."""
     for i in range(j):
         tmp = cs[i] * h_col[i] + sn[i] * h_col[i + 1]
         h_col[i + 1] = -sn[i] * h_col[i] + cs[i] * h_col[i + 1]
@@ -136,7 +136,7 @@ def apply_givens(h_col, cs, sn, j):
     return cj, sj
 
 def arnoldi_gmres(matvec, b, m, tol=1e-10):
-    """不重启的 GMRES。返回 (解 x, 相对残差历史)。"""
+    """GMRES without restart. Returns (solution x, relative residual history)."""
     n = b.size
     x = np.zeros(n)
     r = b - matvec(x)
@@ -154,8 +154,8 @@ def arnoldi_gmres(matvec, b, m, tol=1e-10):
 
     used = 0
     for j in range(m):
-        w = matvec(V[j])                       # 一次矩阵向量乘积
-        for i in range(j + 1):                 # Gram-Schmidt 正交化
+        w = matvec(V[j])                       # one matrix-vector product
+        for i in range(j + 1):                 # Gram-Schmidt orthogonalization
             H[i, j] = np.dot(w, V[i])
             w -= H[i, j] * V[i]
         H[j + 1, j] = np.linalg.norm(w)
@@ -163,56 +163,53 @@ def arnoldi_gmres(matvec, b, m, tol=1e-10):
             V[j + 1] = w / H[j + 1, j]
 
         cs[j], sn[j] = apply_givens(H[:, j], cs, sn, j)
-        g[j + 1] = -sn[j] * g[j]               # 把旋转施加到右端
+        g[j + 1] = -sn[j] * g[j]               # apply rotation to the RHS
         g[j] = cs[j] * g[j]
         used = j + 1
-        hist.append(abs(g[j + 1]) / b_norm)    # 免费读出残差
+        hist.append(abs(g[j + 1]) / b_norm)    # read the residual for free
         if abs(g[j + 1]) / b_norm < tol:
             break
 
-    y = np.zeros(used)                          # 回代
+    y = np.zeros(used)                          # back substitution
     for i in range(used - 1, -1, -1):
         y[i] = (g[i] - H[i, i + 1:used] @ y[i + 1:used]) / H[i, i]
     x += V[:used].T @ y
     return x, hist
 
-# --- 运行: 40x40 网格, 点源 ---
+# --- run: 40x40 grid, point source ---
 nx = ny = 40
 matvec = build_poisson_2d(nx, ny)
 f = np.zeros(nx * ny)
-f[(ny // 2) * nx + nx // 2] = 1.0           # 中心点源
+f[(ny // 2) * nx + nx // 2] = 1.0           # point source at the center
 
 x, hist = arnoldi_gmres(matvec, f, m=120, tol=1e-10)
 
-print(f"网格        : {nx} x {ny}  ({nx*ny} 未知数)")
-print(f"收敛迭代     : {len(hist) - 1}")
-print(f"最终残差     : {hist[-1]:.2e}")
-print(f"真实残差     : {np.linalg.norm(f - matvec(x)):.2e}")
+print(f"Unknowns: {nx*ny}")
+print(f"Iterations: {len(hist)-1}")
+print(f"Estimated relative residual: {hist[-1]:.2e}")
+true_res = np.linalg.norm(f-matvec(x))/np.linalg.norm(f)
+print(f"Recomputed relative residual: {true_res:.2e}")
+print(f"Tolerance reached: {true_res <= 1e-10}")
 ```
-
-输出示例：
 
 ```text
-网格        : 40 x 40  (1600 未知数)
-收敛迭代     : 78
-最终残差     : 8.74e-11
-真实残差     : 9.02e-11
+Unknowns: 1600
+Iterations: 120
+Estimated relative residual: 6.89e-09
+Recomputed relative residual: 6.89e-09
+Tolerance reached: False
 ```
+
+## 实测结果：是否达到容差
+
+2026-12-09的运行中，1600未知数示例达到120次迭代上限，估计与重算的相对残差在显示精度下均为6.89e-9。它高于目标1e-10，因此没有收敛。撤回此前78次迭代收敛的说法。
+
+两种残差一致说明本次计算的残差估计有效，但不保证已达到容差或物理精度。下方浏览器演示使用独立生成的矩阵，并非上述 Poisson 输出的复现。
 
 <GmresConvergenceLab />
 
-青色是不重启的 full GMRES，橙色是 GMRES(m)。
+## 参考资料
 
-把重启长度 $m$ 从 60 降到 10，橙色曲线会折成台阶并变慢。把条件数 κ 升到 $10^6$，两条曲线都变平。但打开 "clustered eigenvalues"，特征值聚拢到 1 附近，同样的 κ 下收敛骤然加速。这就是预处理的核心直觉。
+[SciPy: gmres](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.gmres.html)
 
-我们只用 78 次矩阵向量乘积，就解出了 1600 个未知数。Givens 估计的残差（`hist[-1]`）与真实残差一致——旋转没有撒谎。把网格扩大到 80×80，迭代次数会增加。这时加上预处理，又会减少。
-
-只把输出再读一遍，预算就在那里。请求的迭代上限是 120，停在 78。 残差降到允许值 1e-10 以下时，前面还剩 42 次。 未知数是 40×40，共 1600 个。78 次矩阵向量积，大约每 20.5 个未知数一次乘法。 Givens 给出的 8.74e-11 和真实的 9.02e-11 相差 2.8e-12。真实值大约大 3.2%。 并不在每一步都去解 $y$ 的旋转，把范数对到了这个位置。
-
-网格间距的平方就是代码里的式子，$1/(41 \times 41) = 1/1681$。 点源在索引 $20 \times 40 + 20 = 820$，值为 1.0。 五点模板用这个间距平方去除那一格的四个邻居。 full GMRES 在这个 1600 阶矩阵上 78 次结束，并不表示把重启长度缩短后还会得到同一个残差。 上限 120 里面还留着 42 次。
-
-## 曲线走平的时候，先怀疑预处理而不是 m
-
-40×40，1600 个未知数，78 次，残差 8.74e-11。这道 Poisson 用上限 120 的 full GMRES 就够了。 把重启从 60 降到 10，橙色曲线会变成台阶。 先分开那是台阶，还是条件数 $10^6$。
-
-只缩放对角的 Jacobi，在一个方向拉得很长的网格上不太能把特征值聚拢。 想把同一道 Poisson 放到更粗的网格层次上，对照的是 [V 循环](/zh/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/)。 残差 Givens 已经给了，不必再另外去算 $\lVert b-Ax\rVert$。
+[FDM、FEM 与 FVM](/zh/posts/fdm-fem-fvm/)

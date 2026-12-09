@@ -20,6 +20,9 @@ Google's [site readiness guidance](https://support.google.com/adsense/answer/729
 
 - Dean flow: withdrew incorrect numerical validation claim and unsupported figures after static comparison of the stated fourth-order equation and second-order implementation. Replaced misleading animation with a conceptual schematic, corrected all five locale articles, and linked Dean's 1927 and 1928 original papers. No solver run performed.
 
+- Jacobi/CG: rerunning all five locale snippets showed that Jacobi attained 6.39e-02 after 2000 updates, not the printed 2.11e-02; CG had 30 actual updates (31 history entries including initial residual), not 60. Corrected literals, reporting, unsupported generalization and anecdote. Both recursive and recomputed residuals are 0.00e+00 for this input.
+- GMRES/Arnoldi: actual code reached its 120-iteration limit with 6.89e-09 estimated and recomputed relative residual, so it failed the stated 1e-10 tolerance; prior 78-step convergence claim was false. Updated all five locales without altering the algorithm, distinguished browser demo and numerical evidence, and cited SciPy documentation.
+
 ## Technical prose pass
 
 Apply `technical-writing-style.md` to each of the 237 topic sets during the evidence audit. Maintain a readable, accurate editorial disclosure in About. No detector scores, fake personal anecdotes, or automatic synonym rewriting.

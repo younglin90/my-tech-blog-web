@@ -1,9 +1,9 @@
 ---
-title: "Solving Without Inverting the Matrix — GMRES and the Arnoldi Subspace"
+title: "GMRES and Arnoldi: estimated versus recomputed residuals"
 date: 2026-06-24
-updated: 2026-10-19
-description: "On a 40 by 40 Poisson problem, 1600 unknowns reach a residual of 8.74e-11 in 78 matrix-vector products, and the true residual is 9.02e-11."
-takeaway: "The Givens residual 8.74e-11 matches the true residual 9.02e-11. When the curve goes flat, look at the preconditioner before the restart length."
+updated: 2026-12-09
+description: "Check both residuals and the tolerance after 120 iterations on a 40-by-40 Poisson example."
+takeaway: "Reaching the iteration limit is not the same as convergence."
 tags: ["Krylov", "GMRES", "Arnoldi", "Linear-Solver", "Preconditioning"]
 locale: en
 slug: gmres-arnoldi-krylov-solver
@@ -13,7 +13,7 @@ draft: false
 import { GmresConvergenceLab } from '@/components/post-viz/2026-06-24-gmres-arnoldi-krylov-solver/GmresConvergenceLab'
 import { ArnoldiHessenbergViz } from '@/components/post-viz/2026-06-24-gmres-arnoldi-krylov-solver/ArnoldiHessenbergViz'
 
-A colleague's implicit solver died from running out of memory. It tried to LU-factorize the Jacobian of a five-million-cell mesh, and 64 GB vanished in seconds. The matrix is enormous, and almost all of it is zero. Yet a direct method fills those zeros back in (fill-in). This post follows GMRES from the ground up — a method that never inverts the matrix and instead narrows in on the solution using only matrix-vector products. We stack an orthonormal basis with the Arnoldi iteration, shrink the residual through a tiny least-squares problem, and read off convergence for free with Givens rotations, all verified in a Python 2D Poisson solver.
+GMRES is an iterative method for reducing a linear system’s residual. This article examines whether the estimate from the Arnoldi basis and small least-squares problem agrees with the recomputed residual.
 
 Raising the column count keeps the left Hessenberg at zero below the first subdiagonal, while the off-diagonal of the Gram matrix $Q^{\top}Q$ stays near zero.
 
@@ -23,9 +23,9 @@ As you raise the dimension $n$, the Hessenberg stays zero (faint gray) below the
 
 ## Direct methods collapse in front of a large sparse matrix
 
-A finite-volume discretization produces a sparse matrix with only a handful of nonzeros per cell. A million cells gives a $10^6 \times 10^6$ matrix, yet each row holds just five to seven entries. Direct methods (Gaussian elimination, LU factorization) destroy this structure. During elimination, positions that were zero get filled in. Memory explodes toward the square of the cell count.
+Sparse direct factorization can create nonzero entries at positions that were originally zero. The extra memory depends on the matrix structure and elimination ordering.
 
-Iterative methods make a different promise. They never touch $A$ directly; they use only "multiply a vector by $A$." In a CFD code, this operation is exactly one residual sweep. You don't even have to store the matrix. That is the starting point of matrix-free GMRES.
+Matrix-free GMRES uses a matrix-vector operator rather than storing the matrix itself. It still needs memory for the orthogonal basis.
 
 ## The Krylov subspace — a ladder built from matrix-vector products alone
 
@@ -184,35 +184,32 @@ f[(ny // 2) * nx + nx // 2] = 1.0           # point source at the center
 
 x, hist = arnoldi_gmres(matvec, f, m=120, tol=1e-10)
 
-print(f"grid          : {nx} x {ny}  ({nx*ny} unknowns)")
-print(f"iterations    : {len(hist) - 1}")
-print(f"final residual: {hist[-1]:.2e}")
-print(f"true residual : {np.linalg.norm(f - matvec(x)):.2e}")
+print(f"Unknowns: {nx*ny}")
+print(f"Iterations: {len(hist)-1}")
+print(f"Estimated relative residual: {hist[-1]:.2e}")
+true_res = np.linalg.norm(f-matvec(x))/np.linalg.norm(f)
+print(f"Recomputed relative residual: {true_res:.2e}")
+print(f"Tolerance reached: {true_res <= 1e-10}")
 ```
-
-Example output:
 
 ```text
-grid          : 40 x 40  (1600 unknowns)
-iterations    : 78
-final residual: 8.74e-11
-true residual : 9.02e-11
+Unknowns: 1600
+Iterations: 120
+Estimated relative residual: 6.89e-09
+Recomputed relative residual: 6.89e-09
+Tolerance reached: False
 ```
+
+## Measured output: was the tolerance reached?
+
+In the 2026-12-09 run, the 1600-unknown example reached the 120-iteration cap. Estimated and recomputed relative residuals both displayed 6.89e-9. That is above the target 1e-10, so the run was not converged. The prior claim of convergence in 78 iterations has been withdrawn.
+
+Agreement between the two residuals supports the residual estimate in this calculation, but not attainment of the tolerance or physical accuracy. The browser demo below uses a separately generated matrix; it is not a reproduction of this Poisson output.
 
 <GmresConvergenceLab />
 
-Cyan is full GMRES without restart; orange is GMRES(m).
+## References
 
-Drop the restart length $m$ from 60 to 10 and the orange curve bends into steps and slows down. Push the condition number κ up to $10^6$ and both curves flatten. But turn on "clustered eigenvalues" and the eigenvalues bunch up near 1, so convergence accelerates sharply at the same κ. That is the core intuition behind preconditioning.
+[SciPy: gmres](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.gmres.html)
 
-We solved 1600 unknowns in just 78 matrix-vector products. The residual estimated by Givens (`hist[-1]`) matches the true residual — the rotations did not lie. Enlarge the grid to 80×80 and the iteration count grows. Attach a preconditioner and it shrinks again.
-
-The printout already shows the budget. The requested cap was 120 iterations and the run stopped at 78. It crossed a residual under 1e-10 with 42 iterations still unused. The unknown count is 40 by 40, 1600. Seventy-eight matrix-vector products is about one product per 20.5 unknowns. The gap between the Givens value 8.74e-11 and the true 9.02e-11 is 2.8e-12. The true value is about 3.2 percent larger. The rotation, which never solves for $y$ on every pass, still matched the norm to that place.
-
-The squared spacing is the code formula itself, $1/(41 \times 41) = 1/1681$. The point source sits at index $20 \times 40 + 20 = 820$ with value 1.0. The five-point stencil divides the four neighbors of that cell by this squared spacing. Full GMRES finished this 1600-unknown matrix in 78 passes. That does not mean a shorter restart reaches the same residual. Forty-two iterations were still left inside the cap of 120.
-
-## When the curve goes flat, suspect the preconditioner before m
-
-40 by 40, 1600 unknowns, 78 iterations, residual 8.74e-11. Full GMRES with a cap of 120 was enough for this Poisson problem. Cut the restart from 60 to 10 and the orange curve turns into steps. First separate that staircase from a condition number of $10^6$.
-
-Jacobi, which only rescales the diagonal, does a poor job of clustering eigenvalues on a grid that is long in one direction. To push the same Poisson down a coarser hierarchy, the comparison is a [V-cycle](/en/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/). Givens already hands over the residual, so there is no point in recomputing $\lVert b-Ax\rVert$ on the side.
+[FDM, FEM and FVM](/en/posts/fdm-fem-fvm/)
