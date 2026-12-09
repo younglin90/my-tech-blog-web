@@ -16,6 +16,11 @@ import { join } from 'node:path'
 
 const slug = process.argv[2]
 const RUN = process.argv.includes('--run')
+const STRICT_OUTPUT = process.argv.includes('--strict-output')
+if (STRICT_OUTPUT && !RUN) {
+  console.error('--strict-output requires --run')
+  process.exit(2)
+}
 if (!slug) {
   console.error('usage: node scripts/verify-post-set.mjs <YYYY-MM-DD-slug> [--run]')
   process.exit(2)
@@ -108,6 +113,13 @@ if (RUN) {
         return `ERROR ${String(e.stderr ?? e.message).slice(-120)}`
       }
     })
+    if (STRICT_OUTPUT) {
+      const declared = src[l].fences.filter(f => f[0] === 'text').map(f => f[1].trim())
+      if (!py.length || !eq(out, declared)) {
+        console.log(`${l} FAIL — executed stdout does not exactly match the declared text blocks`)
+        bad++
+      }
+    }
     const same = l === 'ko' || eq(out, globalThis.__koOut)
     if (l === 'ko') globalThis.__koOut = out
     else if (!same) bad++

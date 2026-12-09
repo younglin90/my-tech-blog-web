@@ -1,0 +1,28 @@
+# Editorial quality audit — 2026-12-09
+
+Goal: improve the actual value of the entire blog, not disguise pages or guarantee AdSense approval. Preserve URLs, readership access and translations. No new Worker routes or production crawling.
+
+Google's [site readiness guidance](https://support.google.com/adsense/answer/7299563) emphasizes original, useful content and clear navigation. The current rejection reason is not independently confirmed.
+
+## Baseline inventory (main 30b54e58)
+
+237 distinct topics, 1,185 locale files; all five locales present. Static signals: 68 topics with Python but no fenced text output; 19 topic sets with differing output fences; 19 with differing block math; 3 with shell-dependent fixtures. 233 lacked a literal external URL outside fenced code, a heuristic only (bibliographic text and internal citations may still be present). See `editorial-audit-baseline.json` for the per-topic backlog. A flag is a prompt for review, not a declaration of error or low value. An unflagged article is not certified.
+
+## First corrections (2026-12-09)
+
+- BFS: remove incomplete inconsistent OpenFOAM case and unsupported result, replace with mesh/connectivity and Reynolds arithmetic, explicit conceptual demo limitation, official reference. No OpenFOAM flow simulation performed.
+- Delaunay: actual old code produced 104 triangles, independent SciPy reference 105 (hull 13); increase super-triangle size and compare the Euler count with SciPy. This is a single-seed count check, not robust-predicate or topology validation.
+- Streamline/pathline/streakline: fix floating-point final time overshoot; identical output in five locales, distinguish a bound from sampled range.
+- FDM/FEM/FVM: add a reproducible periodic advection example demonstrating that conservative difference and finite volume can coincide on a uniform mesh.
+- Correct the About statement that all article code was actually executed. Four corrected topic sets have exact output compared locally; this does not certify all 237 articles or browser visualizations.
+
+## Technical prose pass
+
+Apply `technical-writing-style.md` to each of the 237 topic sets during the evidence audit. Maintain a readable, accurate editorial disclosure in About. No detector scores, fake personal anecdotes, or automatic synonym rewriting.
+
+## Next review, in priority order
+
+1. Dean flow: unsupported convergence table/physical validity and inconsistent correlations. Verify against the original literature or explicitly remove unsupported quantitative claims.
+2. Inspect the four homepage featured examples and their evidence before promoting them as reproducible; compare displayed output with real runtime and reference solution.
+3. Review every flagged topic set, then unflagged sets. Read primary sources, check units and assumptions, verify safe standalone examples against independent reference, correct all translations, and record actual evidence per topic. Do not execute arbitrary snippets or externally dependent examples without review.
+4. Check rendered site, ownership meta, ads.txt, accessibility, navigation, static route behavior and review dashboard reason. Only request another review when actual quality work is complete.
