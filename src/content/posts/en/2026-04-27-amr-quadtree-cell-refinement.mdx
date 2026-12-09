@@ -1,16 +1,16 @@
 ---
-title: "Quadtree AMR — Letting the Mesh Grow Where It Needs To"
+title: "Quadtree AMR: an endpoint indicator can miss an interior pulse"
 date: 2026-04-27
-updated: 2026-10-19
-description: "Level-7 uniform needs 128 cells; one Gaussian keeps 41 leaves, about 32 percent. A quadtree, slope threshold tau, and a 2:1 rule decide which cells split."
+updated: 2026-12-09
+description: "The one-dimensional bisection example returns one leaf because the endpoint difference misses the interior pulse."
 tags: ["AMR", "Quadtree", "Mesh", "Algorithms", "Numerical-Analysis"]
-takeaway: "Raise tau from 0.05 to 0.4 and the tails stop splitting; drop the 2:1 rule and the face flux is the first thing that fails."
+takeaway: "A small leaf count does not establish accurate adaptation."
 draft: false
 ---
 
 import { AMRQuadtreeRefinement } from '@/components/post-viz/2026-04-27-amr-quadtree-cell-refinement/AMRQuadtreeRefinement'
 
-Stanford, 1984. Marsha Berger and Joseph Oliger were chasing one shock. The mesh held a million cells. About 1% of them, the ones on the shock, did any real work. The other 99% kept recomputing a uniform free stream at the same precision. The *Journal of Computational Physics* paper from that year is **Berger–Oliger AMR**. The same habit is still inside OpenFOAM's `dynamicRefineFvMesh`, AMReX, Chombo, and p4est.
+Adaptive meshes aim to select the regions that need resolution. The one-dimensional example here exposes a limitation of observing only the endpoints of a cell.
 
 Drag the white dot and the mesh splits around it; the threshold slider changes the scaled slope $\tau$ that decides which cells cut.
 
@@ -25,10 +25,10 @@ A 3D compressible RANS run makes the trade obvious. Double the spacing and one s
 Refine the band. Leave the rest alone. The ratio is this estimate.
 
 $$
-\frac{N_\text{AMR}}{N_\text{uniform}} \approx \frac{V_\text{feature}}{V_\text{domain}} \cdot 4^{L} + (1 - \tfrac{V_\text{feature}}{V_\text{domain}})
+\frac{N_\text{AMR}}{N_\text{coarse}} \approx \frac{V_\text{feature}}{V_\text{domain}} \cdot 4^{L} + (1 - \tfrac{V_\text{feature}}{V_\text{domain}})
 $$
 
-$L$ is the deepest refinement level. $V_\text{feature}$ is the volume that needs the fine spacing. $V_\text{domain}$ is the whole box. In 2D, $4^{L}$ is what one level does to the cell count: four children. At $L=5$, $4^5=1024$. Take the opening 1% as the volume fraction. Against the coarsest grid the cell count is $0.01\times 1024+0.99=11.23$ times larger. A uniform mesh at that same level is 1024 times the coarse grid. Divide the two and AMR sits near 1.1% of the uniform fine mesh. A shock with $V_\text{feature}/V_\text{domain}\sim h$ pushes the share down further. The single-digit percent is that division. In 3D, halving one edge multiplies cells by 8. Spread those 8 across the whole domain and the bill covers everything. Keep them inside the band and the factor of 8 stops there.
+$L$ is the deepest refinement level. $V_\text{feature}$ is the volume that needs the fine spacing. $V_\text{domain}$ is the whole box. In 2D, $4^{L}$ is what one level does to the cell count: four children. At $L=5$, $4^5=1024$. Take the hypothetical 1% as the volume fraction. Against the coarsest grid the cell count is $0.01\times 1024+0.99=11.23$ times larger. A uniform mesh at that same level is 1024 times the coarse grid. Divide the two and AMR sits near 1.1% of the uniform fine mesh. A shock with $V_\text{feature}/V_\text{domain}\sim h$ pushes the share down further. The single-digit percent is that division. In 3D, halving one edge multiplies cells by 8. Spread those 8 across the whole domain and the bill covers everything. Keep them inside the band and the factor of 8 stops there.
 
 ## h-, p-, r-: Three Flavors of Adaptation
 
@@ -116,6 +116,8 @@ def enforce_2to1(roots, refine_queue):
     return [c for c in (refine_queue + pending) if c.is_leaf()]
 ```
 
+This is an illustrative fragment: face_neighbors is not defined here. It is not a standalone verified balancing algorithm.
+
 `face_neighbors` returns leaves that share a face. The walk is $O(\log N)$.
 
 ## A 1D Adaptive Grid in Python
@@ -151,14 +153,14 @@ def adaptive_bisect_1d(fn, tau=0.05, max_level=8):
 cells = adaptive_bisect_1d(gaussian_pulse, tau=0.05, max_level=7)
 print(f"leaf cells: {len(cells)}")
 print(f"vs uniform level 7: {len(cells) / 2**7 * 100:.1f}%")
-# example output: leaf cells: 41, vs uniform level 7: 32.0%
 ```
 
-One Gaussian occupies a thin slice, so the run stops at 41 leaves: 32.0% of a uniform level-7 line. Two pulses send only the two cores deep. The gap stays coarse.
+The 2026-12-09 rerun returned one leaf, 0.8% of the uniform level-7 count. The endpoint difference fails the threshold on the initial interval and the interior pulse is missed. This is not a demonstrated accuracy-preserving reduction.
 
-## Between 41 Leaves and 128 Cells
-
-Divide the printed 41 by $2^7=128$ and the quotient is 0.3203. The comment's 32.0% is that number, cut to one decimal place. Subtract and 87 cells never get built at the finest spacing, about 68% of the uniform level-7 line. In the code, $\sigma=0.04$ is 4% of the unit interval. Only a neighborhood of that pulse clears $\tau=0.05$. Flat free stream has almost no difference between the two ends, so bisection stops early. One 1D cut makes two children. One 2D cut makes four, so the same thin band drops faster once $4^{L}$ from the estimate is in play. Raise $\tau$ from 0.05 to 0.4 and the tails that sat between those two numbers stop splitting.
+```text
+leaf cells: 1
+vs uniform level 7: 0.8%
+```
 
 ## A Pitfall in Parallel — Load Balancing and SFCs
 
@@ -187,9 +189,5 @@ for iy in range(4):
 ```
 
 Sort by Morton index, then slice the list across ranks. Neighbors land together and the messages shrink. Square domains still jump at the corners. A Hilbert curve avoids the jump and costs more to index, so Morton is the default in practice.
-
-## Tag the Wrong Field and 32% Is Still Expensive
-
-The tree shape is mostly settled. Four children, then a Morton cut so neighbors share a rank. On a 4×4 block the index starts 0, 1, 4, 5 because the coordinate bits are interleaved. The waste shows up after that. Tag density while the error sits in a shear layer, and those 41 leaves at level 7 pile up on the wrong band. The 32% belongs to a criterion aimed at $x_0=0.6$ with $\sigma=0.04$. Change the tagged field and $V_\text{feature}$ in the estimate moves with it, including the factor of 11.23 against the coarse grid.
 
 Skipping 2:1 is a real choice. Cap the level gap at 1 and a hanging node sees at most two small cells on a face. Drop the cap and every face needs its own non-conforming interpolation. The face flux then drifts away from the parent integral $U\cdot V$. The tree can be settled and the time-step question is still open: which line should call refine. How far one misplaced line moves the error is the subject of [the recursive time cycle in LBM AMR](/en/posts/2026-09-25-lbm-amr-recursive-time-cycle/).

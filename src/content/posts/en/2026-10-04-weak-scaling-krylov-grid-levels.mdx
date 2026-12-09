@@ -1,35 +1,27 @@
 ---
-title: "I Added 64x the Cores and Weak-Scaling Efficiency Fell to 16.3% — The Trap of Measuring It by Refining the Grid"
+title: "Interpreting weak scaling: iteration counts are not parallel execution times"
 date: 2026-10-04
-updated: 2026-10-19
-description: "Why Krylov iterations grew 6.1x in a weak-scaling study that refined the grid, and how adding one multigrid level put the efficiency curve back to flat."
+updated: 2026-12-09
+description: "A serial iteration-count model distinguishes grid refinement from measured parallel efficiency."
 tags: ["Weak-Scaling", "Newton-Krylov", "Preconditioning", "Krylov", "Paper-Review"]
 locale: en
 slug: 2026-10-04-weak-scaling-krylov-grid-levels
-takeaway: "Whether a weak-scaling curve stays flat is decided by the number of preconditioner levels, not by the quality of your parallelization."
+takeaway: "An inverse iteration ratio is not measured parallel efficiency."
 draft: false
 ---
 
 import { WeakScalingTreadmillLab } from '@/components/post-viz/2026-10-04-weak-scaling-krylov-grid-levels/WeakScalingTreadmillLab'
 import { LevelLadderEfficiencyDial } from '@/components/post-viz/2026-10-04-weak-scaling-krylov-grid-levels/LevelLadderEfficiencyDial'
 
-## Efficiency of 16.3%, and Nothing Wrong With the Parallelization
+## Problem and scope
 
-A supercomputer allocation request wants a scaling plot attached. You fix the cell count per core, push the core count from 1 to 4 to 16 to 64, and time each run. Ideally the line comes out flat. Mine did not. Efficiency dropped from 1.000 to 0.163. Neither MPI traffic nor load imbalance was the culprit. The culprit was hiding in the measurement itself. This post follows the spot that Hammond, Lichtner and Mills (2014) identified in their PFLOTRAN performance paper, then reproduces the same behavior in about a hundred lines of Python and undoes it with one extra level.
-
-Two judgments are left at the end. Whether a tilted weak-scaling curve points at the code or at the preconditioner. And that "multigrid is good for weak scaling" holds only when the levels grow with the grid, and falls apart when the level count is frozen.
+Weak scaling compares runtime at fixed work per core. The Python demonstration counts iterations on successive grids in a serial process; it does not measure MPI runtime or communication.
 
 ## Refining the Grid Changes the Problem Itself
 
-There are two ways to run a weak-scaling study. Hold the grid spacing fixed and **grow the domain**, or hold the domain fixed and **refine the grid**. The PFLOTRAN authors chose the latter. The reason is practical. You are modeling one aquifer, and that aquifer does not get larger in proportion to your core count. The domain stays 5000 m by 2500 m. More cores just means slicing it finer.
-
-That choice quietly crosses a line. Growing the domain adds degrees of freedom while the problem you solve stays the same. Refining the grid means **the problem changes at every data point**. The eigenvalue spectrum of the discretization matrix rides along with the grid spacing. A 64-core run and a 1-core run are not the same work split 64 ways; they are two different linear systems.
-
-Change the preconditioner and the refinement level yourself in the simulation below.
+Growing a domain at fixed resolution and refining a fixed domain can produce different matrix problems. The illustration distinguishes the two, not actual parallel runs.
 
 <WeakScalingTreadmillLab />
-
-Pushing the slider right grows both the core count and the grid by a factor of four, holding 2048 cells per core. Switch preconditioners with the three buttons and compare the sweep counters. Under point Jacobi the short wiggles near the injection and extraction wells vanish immediately, but a gentle, domain-wide stain survives to the end. That stain is what sets the iteration count.
 
 ## Strong and Weak Answer Different Questions
 
@@ -45,7 +37,7 @@ $$
 E_{n,p} = \frac{T_{n_{\mathrm{base}},\, p_{\mathrm{base}}}}{T_{n,p}},
 \qquad n = \alpha\, n_{\mathrm{base}}, \quad p = \alpha\, p_{\mathrm{base}}
 $$
-Here the ideal is $E_{n,p} = 1$, a flat line. Load imbalance is measured separately: $\mathrm{LI} = (\mathrm{dof}_{\max} - \mathrm{dof}_{\min}) / \mathrm{dof}_{\min}$ near zero means the work divided evenly. My decomposition was exactly even, so $\mathrm{LI} = 0$, and imbalance drops off the suspect list.
+
 
 ## The Arithmetic That Grows Iterations Like $h^{-1}$
 
@@ -65,7 +57,7 @@ Point Jacobi preconditioning does not change that arithmetic. Dividing by the di
 
 ## Three Preconditioners on the Same Doublet
 
-I shrank the paper's regional doublet and reran it: a homogeneous aquifer 5000 m by 2500 m, a head difference imposed from west to east, one injection well and one extraction well. Steady saturated flow, so the whole model is $-\nabla\cdot(K\nabla h) = q$. Holding 2048 cells per core, I refined the grid through four stages and counted PCG iterations.
+E in the table is baseline iterations divided by current iterations, not runtime efficiency. Only the first row was rerun; the remainder is previous illustrative output.
 
 ```python
 import numpy as np
@@ -163,6 +155,8 @@ def weak_scaling_table(dof_per_proc=2048):
 weak_scaling_table()
 ```
 
+On 2026-12-09 only the 64×32 baseline was rerun to limit cost. Jacobi 210, fixed three levels 10, and growing levels 9 matched the first row. The 4-, 16- and 64-process labels are earlier illustrative calculations, not rerun here. E is the baseline/current iteration-count ratio, not measured weak-scaling efficiency. Without per-iteration costs or parallel timings, the model cannot rule out communication or load imbalance.
+
 ```text
  procs        grid      dof |  Jacobi      E |  MG-3lv      E |  MG-grow      E
      1       64x32     2048 |     210  1.000 |      10  1.000 |       9  1.000
@@ -171,40 +165,26 @@ weak_scaling_table()
     64     512x256   131072 |    1285  0.163 |      47  0.213 |      10  0.900
 ```
 
-The level slider and the grid slider, moved separately, change which efficiency curve on the right is highlighted.
-
 <LevelLadderEfficiencyDial />
 
-Set the level to $1$ and a single damping bar remains. Push the grid right and the coarsest grid grows while the Jacobi efficiency leans toward $0.163$. Grow the levels with the grid and the curve stays near $0.900$.
+## Interpreting iteration counts
 
-The point-Jacobi column reads 210, 407, 754, 1285. While the grid tightened eightfold the count grew 6.1 times. The step ratios are 1.94, 1.85 and 1.70, matching the $\mathcal{O}(h^{-1})$ estimate from the previous section. Cells per core are fixed, so per-core cost per iteration is fixed too, and efficiency falls to 0.163 as the exact inverse of the iteration growth. That is not a number you win back by tuning communication or cache behavior.
+The iteration counts describe different discrete problems. Equal counts do not imply equal runtime when preconditioner costs differ.
 
-Divide the point-Jacobi counts $210$, $407$, $754$, $1285$ and the ratios are $407/210=1.938$, $754/407=1.853$, $1285/754=1.704$. Those match the printed $1.94$, $1.85$, $1.70$. The product is $6.10$, and $1285/210=6.12$. Efficiency is the reciprocal: $210/1285=0.1634$, the table's $0.163$. MG-3lv reads $10$, $16$, $28$, $47$. Then $47/10=4.7$, smaller than Jacobi's $6.1$, but the efficiency is $10/47=0.213$. The column that grows the levels reads $9$, $9$, $10$, $10$. At $64$ cores, $10/9=1.11$, and the efficiency $0.900$ is $9/10$. On the same $131072$ degrees of freedom, Jacobi at $1285$ over the grown-level count of $10$ is a factor of $128.5$. Cells per core stay $2048$ on every row. $64\times32=2048$, and $131072/64=2048$. Halve $h$ once and the cell count goes up by $4$, $\kappa$ by $4$, and the iteration bound by $\sqrt{\kappa}$, about $2$. Three halvings are the $8\times$ refinement, and the measured $6.1\times$ is that $2$ coming up a little short, as $1.94\times1.85\times1.70$.
+[a block preconditioner grew the error 100× per sweep at acoustic CFL 10](/en/posts/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/)
 
-## One Level Turned 47 Back Into 10
+## Cost limits of the model
 
-The third column holds the answer. **Freeze** the V-cycle at three levels and iterations grow from 10 to 47. Grow the levels along with the grid, so the coarsest grid always stays 8 by 4 cells, and the count goes from 9 to 10. Efficiency 0.900. Flat, for practical purposes.
+A real parallel comparison needs setup cost, per-iteration cost, synchronization and communication, a convergence criterion and hardware details. The code does not measure those timings.
 
-The reason fits in one sentence. A Krylov solver behaves like a smoother on a single grid: it erases high-frequency error fast and leaves low-frequency error behind. Stack the levels with the grid and one cycle reaches the long waves. Miss that end of the spectrum and the iteration count stays, the same way [a block preconditioner grew the error 100× per sweep at acoustic CFL 10](/en/posts/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/). Pin the hierarchy at three levels and the coarsest grid under a 512 by 256 problem is 128 by 64. An error wave 128 cells wide is still low-frequency there. Nobody erases it.
+[linelet preconditioner](/en/posts/2026-07-31-linelet-preconditioner-stretched-grid/)
 
+## Measured strong and weak scaling
 
+Strong and weak scaling use different controlled quantities, respectively total problem size and work per core. Neither is established by this serial example.
 
-## Where Multigrid Is Not Free
+## Verification and scope
 
-Stopping here would read as "always use multigrid." The paper writes down the other side too.
+On 2026-12-09 only the 64×32 baseline was rerun to limit cost. Jacobi 210, fixed three levels 10, and growing levels 9 matched the first row. The 4-, 16- and 64-process labels are earlier illustrative calculations, not rerun here. E is the baseline/current iteration-count ratio, not measured weak-scaling efficiency. Without per-iteration costs or parallel timings, the model cannot rule out communication or load imbalance.
 
-Adding levels costs something. Every time the problem grows, another rung has to go on the hierarchy or the optimal rate slips, and that setup cost grows with the core count. In algebraic multigrid such as hypre or GAMG, the coarsening itself is communication heavy. In the results of Kollet et al. (2010) the solver-setup efficiency drops to nearly zero near 16,384 cores. The iteration count stays flat while setup time eats the run. Not every PDE wants that hierarchy either. Multigrid pays off on elliptic and parabolic problems such as groundwater flow, where the initial guess is far from the solution. Advection-dominated geochemical transport is the opposite: small time steps make the matrix strongly diagonally dominant, and point Jacobi or ILU(0) is already enough. There is no reason to stack levels. Multigrid for systems that describe multiphase flow is still a research topic.
-
-Preconditioner cost also hangs on the shape of the grid. On stretched grids the directional coupling strengths differ sharply, and a [linelet preconditioner](/en/posts/2026-07-31-linelet-preconditioner-stretched-grid/) that solves one direction exactly is the cheaper buy.
-
-## Why the PFLOTRAN Authors Ask for Strong Scaling First
-
-The paper's position is clear. In practice you are handed a fixed domain and you want to solve that same problem faster by spending more cores, and strong scaling is what answers that question. Yet multigrid papers often report weak scaling alone. Multigrid excels as the problem grows, so the choice is unsurprising. The trouble is that showing one side makes strong-scaling performance against a Krylov solver impossible to assess. Papers that report only strong scaling carry the mirror-image flaw.
-
-PFLOTRAN's own strong scaling is near ideal out to 4096 cores on the copper-leaching scenario, then rolls off. At the knee each core held 768 degrees of freedom. The 3.1 M case and the 49 K case both turned over at the same ratio. That single number is more useful in practice than the whole efficiency curve: do not go below roughly 1000 degrees of freedom per core.
-
-## Once the count hits 1285, MPI cannot hand back 0.163
-
-On the 64-core row, point Jacobi takes 1285 iterations and the efficiency is 0.163. The trip from 210 to 1285 is a factor of 6.12, and the efficiency is the reciprocal, $210/1285=0.1634$. Cells per core stay at 2048 on every row. If one iteration costs the same, wall-clock time tracks the iteration count. Cutting messages does not put that 6.12 back.
-
-The split is the level count. Freeze three levels and the count goes from 10 to 47, a ratio of 4.7, efficiency 0.213. Grow the levels with the grid and it goes from 9 to 10, a ratio of 1.11, efficiency 0.900. On the same 131072 degrees of freedom, 1285 against 10 is a factor of 128.5. A tilted curve means the caption has to say whether the domain grew or the grid tightened. If the iteration column grew by 6.12, the place to work is the [Krylov linear solver](/en/posts/2026-04-22-cfd-linear-solvers-krylov/). Flat iterations with a rising clock is the communication case.
+[Krylov linear solver](/en/posts/2026-04-22-cfd-linear-solvers-krylov/)

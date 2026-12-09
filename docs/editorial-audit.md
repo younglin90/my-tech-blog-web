@@ -29,6 +29,8 @@ Google's [site readiness guidance](https://support.google.com/adsense/answer/729
 - MLS derivative: actual fixed-sample RMSE 1.971e-01; compared against analytical derivative and stated single-sample scope.
 - Weighted LS gradient: output matched the previous linear reference and curved errors 0.0293, 0.0222; corrected universal claims and lack of a direct Green–Gauss comparison. All five topic sets now contain actual exact stdout verified in all five locales, from unchanged numerical algorithms.
 
+- Batch 06: 87 additional topic sets reviewed and corrected in five locales. Per-topic evidence and distinction between actually run examples, editorial-only corrections and observed failure: `editorial-review-batch-06.md`; machine-readable reviewed slugs: `editorial-review-batch-06.json`. Homepage curation now links four examples with actual output evidence, not unverified or withdrawn examples.
+
 ## Technical prose pass
 
 Apply `technical-writing-style.md` to each of the 237 topic sets during the evidence audit. Maintain a readable, accurate editorial disclosure in About. No detector scores, fake personal anecdotes, or automatic synonym rewriting.

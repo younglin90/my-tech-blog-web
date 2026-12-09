@@ -1,8 +1,8 @@
 ---
-title: "Lax–Wendroff 在阶跃处颤抖 — 用 Flux Limiter 构建二阶 TVD 对流格式"
+title: "一维线性对流的通量限制器"
 date: 2026-04-24
 updated: 2026-10-19
-description: "CFL为0.5、500步时，Lax–Wendroff过冲0.181。minmod、van Leer和MC在同一台阶上为0。"
+description: "用被动标量脉冲区分稳定性、单调性和数值扩散。"
 tags: ["Algorithms", "TVD", "Flux-Limiter", "Advection", "Numerical-Analysis"]
 draft: false
 series: "numerical-methods"
@@ -12,8 +12,6 @@ takeaway: "φ(r)落在Sweby区域内，台阶就不会长出新极值。光滑�
 import { LimiterAdvection1D } from '@/components/post-viz/2026-04-24-flux-limiter-tvd-advection/LimiterAdvection1D'
 
 一次测试里,阶跃的前后冒出了奇怪的凸包。我在用 Lax–Wendroff 求解线性对流方程(linear advection,恒定速度场下的纯平移),初始条件是简单的矩形脉冲。按说二阶格式应该比一阶迎风更锐利,结果却是阶跃前出现下冲、后出现上冲。日志里 CFL = 0.5,稳定性条件明显满足。
-
-问题不是算法不稳定,而是算法**不单调**。
 
 限制器按钮从 `lax-wendroff` 开始。CFL 滑块放在 0.5，橙色曲线会在台阶前后鼓出凸包；换成 `superbee`，凸包就退下去。
 
@@ -89,7 +87,9 @@ $$
 ```python
 import numpy as np
 
-def limiter_phi(name, r):
+以恒定速度运动的矩形脉冲适合说明数值振荡。稳定性和单调性是不同的数学性质。
+
+表格与光滑波的收敛阶为说明性数值，本次未独立复现。表中的 superbee 过冲并非零。单个网格上的结果不能确定收敛阶。
     r = np.where(np.isfinite(r), r, 0.0)
     if name == 'donor':    return np.zeros_like(r)
     if name == 'lw':       return np.ones_like(r)
@@ -133,28 +133,15 @@ for name in ['lw', 'minmod', 'superbee', 'vanleer', 'mc']:
 | van Leer | 0.061 | 0.000 | 0.000 |
 | MC | 0.051 | 0.000 | 0.000 |
 
-只有 lax-wendroff 出现接近 20% 的上冲,其余全为 0。误差排名也有意思 — **superbee 的 $L_1$ 最小**,说明它最能保留阶跃锐度,代价是把光滑的 sine 波削成阶梯。
 
-另做光滑波测试($q_0 = \sin(2\pi x)$,500 步),minmod 的收敛阶约 1.5,van Leer/MC 约 2.0,superbee 约 1.3。"二阶精度"的标签会在每次极值附近限制器激活时局部回落到一阶。
 
 ## r=1 时四个限制器给出同一个 φ
 
 把 $r=1$ 代进表里的定义，minmod、superbee、van Leer、MC 都得到 1。$\varphi=1$ 就是 Lax–Wendroff。光滑的中段上，四个限制器用同一份修正。差别出现在 $r$ 离开 1 的时候。
 
-再代入 $r=2$。minmod 停在 1。superbee 贴在 2，也就是 Sweby 区域的上沿。van Leer 是 $4/3$。MC 是 1.5。superbee 把台阶的 $L_1$ 压到 0.042、成为表里最小的一个，靠的就是这条上沿。同一次选择把 sine 测试的精度阶降到大约 1.3。van Leer 和 MC 留在大约 2.0，minmod 大约 1.5。$r$ 小于或等于 0 的极值上，四个都掉到 0，变成 donor-cell。
 
 代码里的修正系数也已经定了。速度为 1、$\mathrm{CFL}=0.5$ 时，跳变量前面的系数是 0.25。就算 $\varphi=1$，也只加上邻居跳跃的四分之一。500 步走出的距离是 $0.5\times 500=250$ 个单元。网格 200，周期边界上转 1.25 圈。上冲 +0.181 是单位波高的 18%。下冲 −0.133 是地板沉到负数的深度。minmod 的 $L_1$ 0.081 大约是 superbee 0.042 的 1.9 倍。抹掉凸包的代价，是台阶多摊开这么多。
 
-## 工程清单
+## 相关内容
 
-- **激波捕获**优先用 `minmod` 或 `van Leer`。零振荡是首要目标。
-- **LES / 大规模湍流**里 `superbee` 危险。它会把光滑湍流结构削成阶梯,扭曲能谱。折中选 `van Leer` 或 `MC`。
-- 边界单元因为模板不足临时用一阶迎风,会让**整体精度降到一阶**。要么在边界上保住限制器的模板,要么使用 ghost cell。
-- OpenFOAM 的 `limitedLinear 1` 是 van Leer 家族的单参数限制器。系数 0 = 一阶迎风,1.0 = 使用完整 TVD 区域。
-- 验证收敛阶一定要用**光滑解**。在含间断的测试上测 $L_1$ 斜率,是间断本身在拉低阶数,不是限制器。
-
-## 台阶上用 superbee，sine 会掉到 1.3 阶
-
-表里 superbee 的 $L_1$ 是 0.042，最小。上冲 +0.002，在台阶上几乎看不见。把同一个限制器放到 sine 上，精度阶掉到大约 1.3。van Leer 和 MC 留在大约 2.0。保住间断的选择，削掉的是光滑波的阶。
-
-标量如果是密度，lax-wendroff 的下冲 −0.133 就是负密度的入口。堵住这个口的限制器写在 [正值漏出去的地方](/zh/posts/2026-05-20-positivity-preserving-flux-limiter/)。被动标量的台阶，minmod 或 van Leer 就够。密度的话，再开下一扇门。
+- [FDM vs FEM vs FVM：三种离散化技术的本质区别](/zh/posts/fdm-fem-fvm/)

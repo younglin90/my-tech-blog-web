@@ -1,32 +1,31 @@
 ---
-title: "A GPU with 15x the FLOPs Makes Jacobi Only 4.5x Faster — Memory Bandwidth Sets Stencil Speed (Roofline Model)"
+title: "Jacobi bandwidth limits with the roofline model"
 date: 2026-11-13
-description: "A Jacobi stencil does only 0.25 FLOP per byte, so its GPU speedup is capped by the 4.5x bandwidth ratio, not the 15x peak FLOP ratio. We compute it with a roofline."
+updated: 2026-12-09
+description: "Estimate idealized time bounds from device assumptions and memory traffic."
 tags: ["Roofline-Model", "GPU", "Poisson", "Iterative-Solver", "Algorithms"]
 locale: en
 slug: 2026-11-13-roofline-jacobi-gpu-bandwidth-bound
-takeaway: "A Jacobi sweep moves 24 bytes for 6 FLOPs per cell. An arithmetic intensity of 0.25 is memory-bound on both CPU and GPU, so the speedup is pinned at the 4.50x bandwidth ratio regardless of the 15x peak FLOP ratio."
+takeaway: "The 4.5× factor is a bandwidth-limited model ratio, not measured speedup."
 draft: false
 ---
 import { RooflineBandwidthPipeLab } from '@/components/post-viz/2026-11-13-roofline-jacobi-gpu-bandwidth-bound/RooflineBandwidthPipeLab'
 import { JacobiRooflineClockRace } from '@/components/post-viz/2026-11-13-roofline-jacobi-gpu-bandwidth-bound/JacobiRooflineClockRace'
 
-## 15x the compute, 4.5x the speed
+## Problem and scope
 
-We moved a Poisson solver to a GPU whose spec sheet promised 15 times the compute. We got 4.5x. Rewriting the kernel didn't move it. Better cache use didn't move it either. Here is the odd part: 4.5 matches the ratio of the two devices' memory bandwidths to the decimal point. This post shows that the match is no accident. We use the roofline model (a model saying that whichever is lower, compute throughput or memory bandwidth, sets the speed) to compute the limit of a Jacobi sweep. By the end you can estimate the speedup of a GPU port on paper, before writing any CUDA.
+Memory bandwidth and compute throughput define different performance ceilings. This example uses hypothetical CPU/GPU specifications to estimate sweep costs for a small Jacobi problem. It does not include measured GPU timings.
 
-## Three lines from a 2020 note
+## Assumed device specifications
 
-A note from February 2020 sums up CPU versus GPU in three lines. CPUs suit general-purpose work with random memory access and control flow (branches, loop conditions). GPUs suit data-parallel work that applies the same operation to lots of data. And GPU memory bandwidth is higher than CPU bandwidth. The example numbers were 180 GB/s versus 40 GB/s.
-
-The third line matters most. The first two say what a GPU is good at. The third sets the ceiling on how much faster that work gets. CFD stencil operations (updating a point from a few neighboring grid points) are textbook data parallelism. So they fit GPUs well. But how much faster they run is decided by bandwidth.
+The model uses CPU 40 GB/s and 300 GFLOP/s, GPU 180 GB/s and 4500 GFLOP/s. These are not measurements of named devices.
 
 ## Roofline: performance is the lower of two ceilings
 
 The attained performance $P$ of a kernel is bounded by:
 
 $$
-P = \min\left(P_{\text{peak}},\; I \cdot B\right), \qquad I = \frac{\text{FLOP}}{\text{byte}}
+P \le \min\left(P_{\text{peak}},\; I \cdot B\right), \qquad I = \frac{\text{FLOP}}{\text{byte}}
 $$
 
 $P_{\text{peak}}$ is the device's peak compute (FLOP/s) and $B$ its memory bandwidth (byte/s). $I$ is the arithmetic intensity (the number of operations performed per byte fetched from DRAM).
@@ -133,7 +132,7 @@ Now run the same code in your browser.
 
 At the defaults (N=64, cached), press Play. It converges at 3,720 sweeps with CPU 8.580 ms and GPU 1.907 ms. Switching to naive or block k=4 leaves the 4.50x untouched. Picking block k=128 or enabling the PCIe copy reproduces the 15.00x and 0.41x from the output. Raising the GPU BW slider lifts the speedup in step with the bandwidth ratio.
 
-## Why 4.50 shows up four times, and 15.00 and 0.41 once each
+## Why 4.50 shows up three times, and 15.00 and 0.41 once each
 
 Naive, cached, and k=4 all give 4.50x. Cutting bytes 8x, from 48 to 6, cut both devices' times by exactly 8x. The ratio did not change. In the memory-bound regime, byte savings pay both devices equally.
 
@@ -143,14 +142,14 @@ The last row is 0.41x, meaning the GPU is 2.4 times slower. Sending the field to
 
 The first table, with N=32, 64, 128, shows sweeps growing 1,176 → 3,720 → 10,537. Doubling the grid gives 4x the cells and about 3x the sweeps. The 4.5x you gain by switching devices is quickly eaten by one level of refinement.
 
-## Three moves against the bandwidth wall
+## Costs outside the model
 
-First, move fewer bytes. Switching from double to single precision halves the bytes per cell. A memory-bound kernel speeds up by the same factor. A common compromise is mixed precision: iterate in single precision and compute residuals in double.
+The model excludes cache write policy, memory hierarchy, launch overhead, synchronization and precision-dependent error. Comparing its table with actual device times requires separate measurements.
 
-Second, raise arithmetic intensity. Besides temporal blocking, high-order stencils and matrix-free high-order DG kernels compute more per byte. They move toward the GPU's ridge point. From there on, the peak FLOP ratio starts to matter.
+[tolerance sets the hotspot fraction p](/en/posts/2026-11-11-python-hotspot-amdahl-poisson-share/)
 
-Third, cut the number of sweeps. Multigrid makes the sweep count almost independent of grid size. That beats the 4.5x from a device swap by a wide margin. A companion post reaches the same conclusion through Amdahl's law ([tolerance sets the hotspot fraction p](/en/posts/2026-11-11-python-hotspot-amdahl-poisson-share/)). Another factor that sets iteration counts in implicit solvers is covered in [the CFL convergence limit of LU-SGS](/en/posts/2026-11-06-lu-sgs-factorization-error-cfl-limit/).
+[the CFL convergence limit of LU-SGS](/en/posts/2026-11-06-lu-sgs-factorization-error-cfl-limit/)
 
-## The first number on a GPU porting estimate
+## Verification and scope
 
-For each kernel, count FLOPs per cell and bytes per cell, and divide. If the result is below both devices' ridge points, the expected speedup is the bandwidth ratio. Leave the peak FLOP ratio off the estimate. Next, check whether any bytes cross between host and device every iteration. If even one does, that bus bandwidth becomes the new ceiling. These two lines tell you before porting whether you are getting 4.5x or 0.4x.
+The full output matched on 2026-12-09, with 1176, 3720 and 10537 sweeps at N=32,64,128. Times and speedups follow the assumed bandwidth, peak rates and DRAM traffic; they are not device measurements. The count of six includes a comparison and is a simplified operation-cost model, not a strict FLOP count. Temporal blocking uses an assumed 1/k traffic reduction, not a validated implementation.

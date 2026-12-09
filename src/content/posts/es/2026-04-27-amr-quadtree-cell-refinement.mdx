@@ -1,16 +1,16 @@
 ---
-title: "AMR con Quadtree — Dejar que la malla crezca solo donde hace falta"
+title: "AMR con quadtree: un indicador de extremos puede perder un pulso interior"
 date: 2026-04-27
-updated: 2026-10-19
-description: "Una línea de nivel 7 pide 128 celdas; una gaussiana deja 41 hojas, cerca del 32%. El quadtree y el umbral de pendiente deciden dónde se corta."
+updated: 2026-12-09
+description: "La bisección devuelve una hoja porque la diferencia en los extremos no detecta el pulso interior."
 tags: ["AMR", "Quadtree", "Mesh", "Algorithms", "Numerical-Analysis"]
-takeaway: "Al pasar tau de 0.05 a 0.4 las colas dejan de partirse; sin la regla 2:1, el flujo de la cara es lo primero que falla."
+takeaway: "Un número pequeño de hojas no demuestra precisión."
 draft: false
 ---
 
 import { AMRQuadtreeRefinement } from '@/components/post-viz/2026-04-27-amr-quadtree-cell-refinement/AMRQuadtreeRefinement'
 
-En 1984, en Stanford, Marsha Berger y Joseph Oliger perseguían una onda de choque. La malla tenía cerca de un millón de celdas. Solo alrededor del 1%, junto al choque, hacía trabajo útil. El 99% restante recalculaba un flujo libre uniforme con la misma precisión. El artículo de ese año en *Journal of Computational Physics* es el **AMR de Berger–Oliger**. El mismo hábito sigue dentro de `dynamicRefineFvMesh` de OpenFOAM, AMReX, Chombo y p4est.
+Las mallas adaptativas seleccionan zonas que necesitan resolución. Este ejemplo unidimensional expone la limitación de observar solo los extremos de una celda.
 
 Al arrastrar el punto blanco, la malla se parte alrededor de ese punto; el control threshold cambia la pendiente escalada $\tau$ que decide el corte.
 
@@ -25,7 +25,7 @@ Quien haya corrido un RANS compresible 3D conoce el intercambio. Duplicar el esp
 Basta con refinar la banda. El cociente es esta estimación.
 
 $$
-\frac{N_\text{AMR}}{N_\text{uniform}} \approx \frac{V_\text{feature}}{V_\text{domain}} \cdot 4^{L} + (1 - \tfrac{V_\text{feature}}{V_\text{domain}})
+\frac{N_\text{AMR}}{N_\text{coarse}} \approx \frac{V_\text{feature}}{V_\text{domain}} \cdot 4^{L} + (1 - \tfrac{V_\text{feature}}{V_\text{domain}})
 $$
 
 $L$ es el nivel máximo de refinamiento. $V_\text{feature}$ es el volumen que pide espaciado fino. $V_\text{domain}$ es el dominio entero. En 2D, $4^{L}$ es lo que hace un nivel al conteo: cuatro hijos. Con $L=5$, $4^5=1024$. Si el 1% del arranque se toma como fracción de volumen, el conteo frente a la malla más gruesa es $0.01\times 1024+0.99=11.23$ veces mayor. Una malla uniforme de ese mismo nivel es 1024 veces la gruesa. Al dividir ambas, el AMR queda cerca del 1.1% de la malla fina uniforme. Un choque con $V_\text{feature}/V_\text{domain}\sim h$ empuja esa fracción todavía más abajo. El porcentaje de un solo dígito sale de esa división. En 3D, partir una arista por la mitad multiplica las celdas por 8. Repartir ese 8 por todo el dominio carga la factura entera. Dejarlo dentro de la banda detiene el factor 8 ahí.
@@ -116,6 +116,8 @@ def enforce_2to1(roots, refine_queue):
     return [c for c in (refine_queue + pending) if c.is_leaf()]
 ```
 
+Este fragmento ilustrativo no define face_neighbors y no es un algoritmo de balance validado de forma aislada.
+
 `face_neighbors` devuelve las hojas que comparten una cara. El recorrido es $O(\log N)$.
 
 ## Una malla adaptativa 1D en Python
@@ -151,14 +153,14 @@ def adaptive_bisect_1d(fn, tau=0.05, max_level=8):
 cells = adaptive_bisect_1d(gaussian_pulse, tau=0.05, max_level=7)
 print(f"leaf cells: {len(cells)}")
 print(f"vs uniforme nivel 7: {len(cells) / 2**7 * 100:.1f}%")
-# salida ejemplo: leaf cells: 41, vs uniforme nivel 7: 32.0%
 ```
 
-Una gaussiana ocupa una franja delgada, así que la corrida se detiene en 41 hojas: 32.0% de una línea uniforme de nivel 7. Con dos pulsos, solo los dos núcleos se profundizan. El hueco queda grueso.
+La reejecución del 2026-12-09 devuelve una hoja, 0.8% del nivel uniforme 7. La diferencia de los extremos no supera el umbral inicial y se pierde el pulso interior. No demuestra una reducción que conserve la precisión.
 
-## Entre 41 hojas y 128 celdas
-
-Dividir el 41 impreso entre $2^7=128$ da 0.3203. El 32.0% del comentario es ese número, cortado a un decimal en porcentaje. Al restar quedan 87 celdas que nunca se construyen con el espaciado más fino, cerca del 68% de la línea uniforme de nivel 7. En el código, $\sigma=0.04$ es el 4% del intervalo unidad. Solo un entorno de ese pulso supera $\tau=0.05$. El flujo libre plano casi no tiene diferencia entre los dos extremos, así que la bisección se detiene pronto. Un corte 1D produce dos hijos. Un corte 2D produce cuatro, de modo que la misma franja delgada cae más rápido cuando entra $4^{L}$ de la estimación. Subir $\tau$ de 0.05 a 0.4 hace que las colas que estaban entre esos dos números dejen de partirse.
+```text
+leaf cells: 1
+vs uniforme nivel 7: 0.8%
+```
 
 ## Trampa del paralelo — load balancing y SFC
 
@@ -187,9 +189,5 @@ for iy in range(4):
 ```
 
 Ordenar por índice Morton y luego partir la lista entre rangos junta a los vecinos y encoge los mensajes. Los dominios cuadrados siguen saltando en las esquinas. Una curva de Hilbert evita el salto y cuesta más de indexar, así que Morton es el estándar de facto en la práctica.
-
-## Marcar el campo equivocado deja caro incluso ese 32%
-
-La forma del árbol está casi cerrada. Cuatro hijos, y un corte Morton para que los vecinos compartan rango. En un bloque 4×4 el índice empieza en 0, 1, 4, 5 porque los bits de las coordenadas van intercalados. El gasto aparece después. Marcar la densidad mientras el error vive en una capa de cortadura apila esas 41 hojas de nivel 7 en la banda equivocada. El 32% pertenece a un criterio apuntado a $x_0=0.6$ con $\sigma=0.04$. Cambiar el campo etiquetado mueve $V_\text{feature}$ en la estimación, incluido el factor 11.23 frente a la malla gruesa.
 
 Saltarse el 2:1 es una decisión real. Limitar la diferencia de nivel a 1 deja al nodo colgante con dos celdas pequeñas como máximo en una cara. Quitar el límite obliga a escribir interpolación non-conforming en cada cara. El flujo de la cara se separa entonces de la integral del padre $U\cdot V$. El árbol puede estar cerrado y la pregunta de tiempo sigue abierta: en qué línea del avance temporal cae el refine. Cuánto mueve el error una línea mal puesta es el tema de [el ciclo temporal recursivo en LBM AMR](/es/posts/2026-09-25-lbm-amr-recursive-time-cycle/).

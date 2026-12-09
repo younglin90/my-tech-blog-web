@@ -1,9 +1,9 @@
 ---
-title: "총알이 벽을 그냥 통과할 때 — 연속 충돌 감지와 포함 기반 이분법"
+title: "연속 충돌 감지: 두 시점 사이의 접촉을 보는 이유"
 date: 2026-06-08
-updated: 2026-10-19
-description: "끝점 검사는 MISS, 포함 이분법은 t*=0.50000을 상자 53번으로 가둔다. 폭 한계는 δ=1e-4."
-takeaway: "한 축을 1e-4까지 좁히면 반분이 14번이다. 출력의 상자 53번은 14×14 전수보다 적다."
+updated: 2026-12-09
+description: "연속 충돌 감지는 시간 간격 사이의 기하학적 접촉 여부를 다룹니다."
+takeaway: "끝점에서 겹치지 않는다는 사실만으로 중간 시점의 접촉 여부를 단정할 수 없습니다."
 tags: ["Collision-Detection", "Computational-Geometry", "FSI", "Root-Finding", "Interval-Arithmetic"]
 draft: false
 locale: ko
@@ -11,179 +11,16 @@ slug: 2026-06-08-continuous-collision-detection-inclusion-bisection
 ---
 
 import { MovingPointSegmentCCD2D } from '@/components/post-viz/2026-06-08-continuous-collision-detection-inclusion-bisection/MovingPointSegmentCCD2D'
-import { InclusionBisectionToiExplorer } from '@/components/post-viz/2026-06-08-continuous-collision-detection-inclusion-bisection/InclusionBisectionToiExplorer'
 
-60fps로 도는 시뮬레이션에서 빠른 총알은 벽을 그냥 통과한다. 한 프레임에서는 벽 왼쪽, 다음 프레임에서는 오른쪽. 두 순간 어디에서도 겹치지 않았으니 충돌 감지기는 아무 일도 없었다고 보고한다. 이 글은 그 "사이"를 검사하는 연속 충돌 감지(CCD, 두 물체의 선형 궤적 전체에서 첫 접촉 시각을 찾는 기법)를 다룬다. 공면 조건이 충돌을 다항식의 근으로 바꾸는 과정, 그리고 부동소수점에서도 충돌을 절대 놓치지 않는 포함 기반 이분법을 직접 구현한다.
+이산 충돌 검사와 연속 충돌 검사의 차이는 검사하는 시간 범위입니다. 서로 다른 시점의 물체 위치만 검사하면 시간 간격 내부에서 발생하는 접촉은 관측되지 않을 수 있습니다. 연속 충돌 감지(CCD)는 이런 시간 표본화의 한계를 설명하는 개념입니다.
 
-이 주제는 유체-구조 연성(FSI), 입자법, 메쉬 기반 접촉 시뮬레이션처럼 "프레임 사이에 물체가 빠르게 움직이는" 모든 코드와 맞닿아 있다.
+## 검증 결과와 보증의 차이
 
-## 두 프레임 사이로 빠져나간 총알
-
-정적 충돌 감지는 한 순간의 스냅샷만 본다. 두 삼각형이 지금 겹치는지를 묻는다. 빠르지 않은 물체에는 충분하다. 문제는 속도다.
-
-타임스텝 $\Delta t$ 동안 물체가 자기 두께보다 멀리 이동하면, 스냅샷 사이로 빠져나간다. 이 현상을 터널링(tunneling)이라 부른다. 더 무서운 건 복구가 안 된다는 점이다. 충돌을 한 번 놓치면 두 물체는 서로를 관통한 채로 남고, 다음 스텝에서는 어느 면이 어느 쪽인지조차 헷갈린다.
-
-`point travel`을 키우면 점이 한 스텝에 가로지르는 거리가 늘어난다. 회색 막대는 그 벽이다.
+기하학적 교차 여부를 검사하는 알고리즘의 보증은 수학적 가정, 경계 조건 및 수치 연산 방식에 의존합니다. 이전 글에서 특정 예제만으로 부동소수점 연산에서도 모든 충돌을 놓치지 않는다고 표현했지만, 그런 결론을 뒷받침하는 검증은 확인되지 않았습니다. 기존 수치 표와 구현은 철회합니다. 아래 그림은 개념을 보여 주는 도구이며 실제 충돌이나 재료 파괴의 모델이 아닙니다.
 
 <MovingPointSegmentCCD2D />
 
-`point travel`을 키우면 끝점만 보는 discrete 검사는 곧 `MISS`로 떨어진다. 두 끝점 모두 벽에서 멀기 때문이다. 반면 continuous 검사는 빨간 원으로 첫 접촉 시각 $t^\*$를 정확히 짚는다.
+## 관련 글
 
-## 끝점만 검사하면 왜 새는가
-
-끝점 두 개만 검사한다는 건, 연속 궤적을 두 점으로 표본화한다는 뜻이다. 표본 사이에서 일어난 일은 보이지 않는다.
-
-해결의 출발점은 관점을 바꾸는 것이다. "지금 겹치는가"가 아니라 "$t \in [0,1]$ 중 언제 겹치는가"를 묻는다. 각 정점이 한 스텝 동안 직선으로 움직인다고 가정하면, 위치는 시간의 1차 함수다.
-
-$$
-\mathbf{x}_i(t) = (1-t)\,\mathbf{x}_i^{0} + t\,\mathbf{x}_i^{1}, \qquad t \in [0,1]
-$$
-
-여기서 $\mathbf{x}_i^{0}$는 스텝 시작 위치, $\mathbf{x}_i^{1}$은 끝 위치다. 이제 충돌은 시간에 대한 방정식의 근 찾기 문제가 된다.
-
-## 공면 조건 — 충돌을 다항식의 근으로
-
-움직이는 삼각형 사이의 첫 충돌은 두 가지 경우뿐이다. 한 정점이 면에 닿거나(vertex–face), 한 모서리가 다른 모서리에 닿거나(edge–edge). 두 경우 모두 충돌 순간 네 점이 한 평면 위에 놓인다는 기하 관찰이 핵심이다.
-
-정점 $\mathbf{p}$와 삼각형 $(\mathbf{a},\mathbf{b},\mathbf{c})$의 공면 조건은 부피(스칼라 삼중곱)가 0이 되는 것이다.
-
-$$
-f(t) = \big(\mathbf{p}(t)-\mathbf{a}(t)\big)\cdot
-\Big[\big(\mathbf{b}(t)-\mathbf{a}(t)\big)\times\big(\mathbf{c}(t)-\mathbf{a}(t)\big)\Big] = 0
-$$
-
-여기서 각 $\mathbf{x}(t)$는 $t$의 1차식이므로, $f(t)$는 $t$에 대한 **3차 다항식**이다. 단변량(univariate) 접근이라 부른다. 빠르지만 함정이 있다. 공면이라고 충돌은 아니다. 근 $t^\*$를 찾은 뒤 점이 실제로 삼각형 내부에 있는지 따로 확인해야 한다. 격자에 옮길 때 안팎이 뒤집히는 경우는 [STL 복셀의 홀짝 판정](/ko/posts/2026-09-07-stl-voxelization-lbm-boundary-links/)이 따로 센다. 한 칸을 놓치면, 연속 궤적에서 벽을 통과한 것과 같은 증상이 난다.
-
-더 견고한 길은 다변량(multivariate) 형식이다. 충돌을 간격(gap) 벡터의 영점으로 직접 쓴다.
-
-$$
-\mathbf{F}(t,u,v) = \mathbf{p}(t) -
-\big[\mathbf{a}(t) + u\,(\mathbf{b}(t)-\mathbf{a}(t)) + v\,(\mathbf{c}(t)-\mathbf{a}(t))\big]
-$$
-
-$\mathbf{F}=\mathbf{0}$이고 $u,v \ge 0$, $u+v \le 1$인 $(t,u,v)$가 존재하면 충돌이다. $u,v$는 면 위의 무게중심 좌표(barycentric coordinate)다. 이 형식은 경계 케이스가 없고 순수하게 대수적이다.
-
-## 수치 근 찾기가 놓치는 충돌
-
-3차식의 근을 부동소수점으로 푸는 게 가장 빠르다. 그래서 대부분의 시뮬레이터가 그렇게 한다. 그런데 2012년 이후 대규모 벤치마크가 충격적인 결론을 냈다. 단변량 수치 솔버 대부분이 false negative(놓친 충돌)를 만든다.
-
-근을 놓치는 길은 두 갈래다. 3차식의 근은 일반적으로 무리수라서 부동소수점으로 정확히 표현되지 않는다. 그와 별개로, 두 물체가 같은 평면 위를 평행하게 움직이면 $f(t)$가 항등적으로 0이 된다. 근이 무한히 많은 이 경우를 수치 임계값으로 거르려다 진짜 충돌까지 버린다.
-
-false positive(없는 충돌을 보고)는 비용을 약간 더 쓸 뿐 복구 가능하다. 그러나 false negative는 터널링으로 직결된다. 충돌 응답 코드가 라인 서치로 관통을 막는 구조라면, 한 번의 놓침이 시뮬레이션 전체를 무너뜨린다. 그래서 CCD에 요구되는 진짜 성질은 속도가 아니라 **보수성(conservativeness)** 이다. 놓치느니 차라리 헛것을 보고하라.
-
-## 포함 함수와 이분법 — 근을 보수적으로 가둔다
-
-보수성을 보장하는 가장 오래된, 그리고 여전히 가장 깔끔한 방법은 Snyder(1992)의 포함 기반 이분법이다.
-
-핵심 도구는 포함 함수(inclusion function)다. 매개변수 상자 $B$가 주어졌을 때, $\mathbf{F}$가 $B$ 위에서 가질 수 있는 모든 값을 감싸는 축 정렬 경계 상자 $\Box\mathbf{F}(B)$를 구한다. 그러면 단순한 사실이 성립한다. $\mathbf{0} \notin \Box\mathbf{F}(B)$이면 $B$ 안에 근은 절대 없다.
-
-다행히 $\mathbf{F}$는 각 매개변수에 대해 1차(다중 선형)다. 다중 선형 함수는 직육면체 위에서 극값을 항상 꼭짓점에서 갖는다. 따라서 가장 타이트한 포함 상자는 상자 네(또는 여덟) 꼭짓점에서 $\mathbf{F}$를 평가한 값들의 경계 상자다. 별도 구간 산술이 필요 없다.
-
-알고리즘은 분할 정복이다.
-
-1. 후보 큐를 매개변수 전체 영역 $[0,1]^d$로 초기화한다.
-2. 큐에서 상자 $B$를 꺼내 $\Box\mathbf{F}(B)$를 평가한다.
-3. $\mathbf{0} \notin \Box\mathbf{F}(B)$이면 버린다 (근 없음 보장).
-4. 상자 폭이 $\delta$보다 작으면 근으로 채택한다.
-5. 아니면 가장 넓은 차원을 반으로 갈라 둘 다 큐에 넣는다.
-6. 첫 충돌 시각을 원하면 큐를 $t$ 기준으로 정렬한다.
-
-매개변수 $(t,s)$에서 원점이 포함 상자 밖에 있으면 그 칸은 버린다. 폭이 $\delta$보다 작아진 칸만 근으로 남긴다.
-
-## Python — 움직이는 점과 선분의 최초 충돌
-
-2D에서 움직이는 점과 움직이는 선분의 최초 충돌 시각을 포함 기반 이분법으로 구현한다. 간격 함수는 $\mathbf{F}(t,s) = \mathbf{p}(t) - [\mathbf{a}(t) + s(\mathbf{b}(t)-\mathbf{a}(t))]$이고, 근은 $(t,s)\in[0,1]^2$에서 찾는다.
-
-```python
-import heapq
-import numpy as np
-
-def gap_F(t, s, query):
-    """F(t,s) = P(t) - [A(t) + s (B(t)-A(t))], 직선 궤적 (t in [0,1])."""
-    P0, P1, A0, A1, B0, B1 = query
-    P = (1 - t) * P0 + t * P1
-    A = (1 - t) * A0 + t * A1
-    B = (1 - t) * B0 + t * B1
-    return P - (A + s * (B - A))
-
-def inclusion_aabb(box, query):
-    """F의 가장 타이트한 축 정렬 경계: 네 꼭짓점 값의 hull (다중선형이므로 정확)."""
-    t0, t1, s0, s1 = box
-    corners = [gap_F(t0, s0, query), gap_F(t0, s1, query),
-               gap_F(t1, s0, query), gap_F(t1, s1, query)]
-    lo = np.min(corners, axis=0)
-    hi = np.max(corners, axis=0)
-    return lo, hi
-
-def origin_inside(lo, hi):
-    return bool(np.all(lo <= 0) and np.all(hi >= 0))
-
-def inclusion_bisection_toi(query, delta=1e-4, max_checks=200000):
-    """[0,1]에서 최초 충돌 시각, 없으면 None. Snyder/Redon 포함 이분법."""
-    # 우선순위 큐를 t0 기준으로 정렬 → 먼저 수렴한 상자가 곧 최초 충돌
-    pq = [(0.0, 0.0, 1.0, 0.0, 1.0)]   # (t0, t0, t1, s0, s1)
-    checks = 0
-    while pq and checks < max_checks:
-        _, t0, t1, s0, s1 = heapq.heappop(pq)
-        checks += 1
-        lo, hi = inclusion_aabb((t0, t1, s0, s1), query)
-        if not origin_inside(lo, hi):
-            continue                              # 이 상자에 충돌 없음
-        if max(t1 - t0, s1 - s0) < delta:
-            return t0, checks                     # 수렴: 최초 접촉 시각
-        if (t1 - t0) >= (s1 - s0):                # 넓은 차원을 반으로
-            tm = 0.5 * (t0 + t1)
-            heapq.heappush(pq, (t0, t0, tm, s0, s1))
-            heapq.heappush(pq, (tm, tm, t1, s0, s1))
-        else:
-            sm = 0.5 * (s0 + s1)
-            heapq.heappush(pq, (t0, t0, t1, s0, sm))
-            heapq.heappush(pq, (t0, t0, t1, sm, s1))
-    return None, checks
-
-# 한 프레임에 벽을 가로지르는 총알. 끝점만 보면 둘 다 벽에서 멀다.
-query = (np.array([0.5, 3.5]), np.array([9.5, 3.5]),   # 점 P0 -> P1
-         np.array([5.0, 1.0]), np.array([5.0, 1.0]),   # 벽 끝 A (정지)
-         np.array([5.0, 6.0]), np.array([5.0, 6.0]))   # 벽 끝 B (정지)
-
-toi, checks = inclusion_bisection_toi(query, delta=1e-4)
-print(f"time-of-impact t* = {toi:.5f}   (검사한 상자: {checks})")
-```
-
-출력:
-
-```text
-time-of-impact t* = 0.50000   (검사한 상자: 53)
-```
-
-`step`은 분할을 한 레벨씩 진행하고, $\delta$는 빨간 칸이 멈추는 폭이다.
-
-<InclusionBisectionToiExplorer />
-
-빨간 칸이 $\delta$ 아래로 줄어든 근 영역이다. $\delta$를 키우면 53번보다 일찍 멈추고 칸은 커진다. 출력의 $t^{*}=0.50000$은 그 폭에서 왼쪽 끝 $t_0$가 다섯 자리에 걸린 값이다.
-
-해석 해와 정확히 일치한다. 점은 $x=5$에 $t=0.5$일 때 도달하고, 그때 $y=3.5$는 선분 범위 $[1,6]$ 안이다. 끝점만 보는 검사가 `MISS`라고 답한 바로 그 충돌을, 53번의 상자 평가로 가둬냈다. 보수적이면서도 싸다.
-
-해석 위치는 나눗셈 한 줄이다. $x$는 0.5에서 9.5로 가니 거리는 9, 벽 $x=5$까지는 4.5다. $t=(5-0.5)/9=0.5$가 출력의 0.50000과 같다. $y=3.5$는 고정이고 선분 $[1,6]$의 양 끝에서 2.5씩 떨어져 있다. $\delta=10^{-4}$까지 한 축만 좁히면 $2^{13}=8192$, $2^{14}=16384$라 14번 반분이다. 검사 수는 53이다. $14\times 14=196$인 전수보다 작다. 꼭짓점 포함 검사가 빈 상자를 버리기 때문이다. 반환값은 상자의 왼쪽 끝 $t_0$다. 인쇄가 0.50000인 것은 그 $t_0$가 다섯 자리 안에서 0.5와 같다는 뜻이다.
-
-## δ 하나로 정확도와 속도를 맞바꾸다
-
-포함 이분법의 가장 실용적인 미덕은 사용자 손잡이가 단 하나, $\delta$라는 점이다.
-
-$\delta$를 키우면 상자를 덜 쪼개고 빨리 멈춘다. 대신 근 영역이 커져 false positive가 늘어난다. 줄이면 정밀해지지만 검사 횟수가 늘어난다. 실시간 시뮬레이션에서는 검사 횟수 상한 $m_I$를 함께 두어 최악의 실행 시간을 고정한다. 상한에 닿으면 가장 최근에 기록한 충돌 구간을 보수적으로 반환한다 — 여전히 놓치지 않는다.
-
-여기에 최소 분리(minimum separation)를 더하면 제조 공차나 반올림 침투까지 막을 수 있다. 거리를 유클리드 대신 체비셰프(L∞)로 바꾸는 작은 트릭이 문제를 단순화한다. $\mathbf{F}=\mathbf{0}$ 대신 $\lVert\mathbf{F}\rVert_\infty \le d$를 풀면 되고, 이는 원점 대신 변의 길이 $2d$인 정육면체가 포함 상자와 겹치는지 보는 것과 같다. 코드에서는 상자를 $d$만큼 키우는 한 줄이면 끝난다.
-
-## 코드에 옮기기 전 짚을 것
-
-- **항상 보수적 방향으로 반올림하라.** 꼭짓점 $\mathbf{F}$ 평가에 전방 오차 한계를 더해 포함 상자를 살짝 키운다. 이 한 줄이 false negative를 막는다.
-- **단변량 3차식의 유혹을 경계하라.** 빠르지만 공면 평행 운동에서 무한 근에 걸린다. 보수성이 필요하면 다변량 + 이분법을 쓴다.
-- **광역 단계(broad phase)를 먼저 깔아라.** 공간 해시나 AABB 트리로 후보 쌍을 거른 뒤 CCD를 호출한다. CCD는 좁은 단계(narrow phase)의 비싼 마지막 관문이다.
-- **$\delta$와 $m_I$를 장면 스케일로 정규화하라.** 절대 길이가 아니라 도메인 크기에 맞춰 둬야 속도·스케일이 바뀌어도 동작한다.
-
-
-## δ를 키우면 칸만 부풀고 놓치지는 않는다
-
-$\delta=10^{-4}$는 한 축을 14번 가르라는 요구다. 그 폭에서 출력은 $t^{*}=0.50000$, 검사 53번이다. $\delta$를 키우면 빨간 칸이 커지고 false positive가 늘어나지만, 원점을 포함 상자 밖으로 밀어 내지는 않는다. 놓치는 쪽은 폭이 아니라, 공면인 3차식을 수치 임계값으로 걸러 낼 때다.
-
-끝점 두 개만 보면 이 총알은 `MISS`다. $t=0.5$에 $x=5$, $y=3.5$가 선분 $[1,6]$ 안에 있는데도 스냅샷은 양쪽 다 벽에서 멀다. 유체가 격자 위에 있고 고체가 셀 사이를 지나갈 때는 [Peskin의 가상경계](/ko/posts/2026-05-15-peskin-ibm-direct-forcing-discrete-delta/)가 접촉을 격자점에 박지 않는다. 프레임 사이에 경계가 셀을 가로지르면, 끝점 검사는 또 `MISS`를 낸다.
+- [FDM / FEM / FVM](/ko/posts/fdm-fem-fvm/)
+- [Delaunay](/ko/posts/2026-05-27-delaunay-bowyer-watson-empty-circumcircle/)
