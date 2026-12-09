@@ -9,6 +9,9 @@ export function SiteFooter() {
   const pathname = usePathname() ?? '/'
   const { locale } = localePathPrefix(pathname)
   const links: [string, string][] = [
+    [`/${locale}/posts/`, t(locale, 'archive.title')],
+    [`/${locale}/about/#editorial-practice`, t(locale, 'footer.editorial')],
+    [`/${locale}/about/#contact`, t(locale, 'about.contact')],
     [`/${locale}/bookmarks`, t(locale, 'nav.bookmarks')],
     [`/${locale}/privacy`, t(locale, 'footer.privacy')],
     [locale === 'ko' ? '/feed.xml' : `/feed-${locale}.xml`, 'RSS'],

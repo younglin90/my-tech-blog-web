@@ -19,7 +19,7 @@
 // NEXT_PUBLIC_* 는 빌드 시점에 번들에 박히는 공개 값이다. 비밀 값을 넣지 말 것.
 
 // AdSense 게시자 ID는 광고 코드와 ads.txt에 공개되는 값이다. 환경변수가 없더라도
-// 현재 소유자의 계정을 사용해 사이트 소유권 확인과 Auto ads가 동작하게 한다.
+// 현재 소유자의 계정을 사용해 사이트 소유권 확인을 할 수 있다.
 const DEFAULT_ADSENSE_CLIENT = 'ca-pub-8224726790382223'
 const DEFAULT_SUPPORT_URL = 'https://buymeacoffee.com/younglin90j'
 
@@ -59,9 +59,10 @@ export const ADSENSE = {
     '',
 } as const
 
-// Auto ads는 client만 있으면 동작한다. 수동 광고 단위는 client + slot이 모두 필요하다.
-export const hasAutoAds = Boolean(ADSENSE.client)
-export const hasArticleAd = hasAutoAds && Boolean(ADSENSE.articleSlot)
+// Ownership verification does not imply ad approval, a loaded ad script or consent.
+// The site deliberately has no ad loader while review and consent setup are pending.
+export const hasAutoAds = false
+export const hasArticleAd = false
 
 export const CFD_REVIEW = {
   url: process.env.NEXT_PUBLIC_CFD_REVIEW_URL ?? '',

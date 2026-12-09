@@ -39,14 +39,14 @@ if (client) {
   if (!/^ca-pub-\d{16}$/.test(client)) {
     errors.push('NEXT_PUBLIC_ADSENSE_CLIENT는 ca-pub- 뒤에 숫자 16자리여야 합니다.')
   } else {
-    channels.push('AdSense Auto ads')
+    channels.push('AdSense 소유권 등록 (광고 미송출)')
   }
 }
 
 if (articleSlot) {
   if (!client) errors.push('광고 slot을 쓰려면 NEXT_PUBLIC_ADSENSE_CLIENT도 필요합니다.')
   if (!/^\d+$/.test(articleSlot)) errors.push('AdSense article slot은 숫자만 허용합니다.')
-  if (client && /^\d+$/.test(articleSlot)) channels.push('본문 수동 광고')
+  if (client && /^\d+$/.test(articleSlot)) warnings.push('본문 광고 슬롯이 설정되었으나 심사·동의 관리 준비 전에는 광고를 송출하지 않습니다.')
 }
 
 if (reviewUrl) {
