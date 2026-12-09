@@ -16,6 +16,8 @@ Google's [site readiness guidance](https://support.google.com/adsense/answer/729
 - FDM/FEM/FVM: add a reproducible periodic advection example demonstrating that conservative difference and finite volume can coincide on a uniform mesh.
 - Correct the About statement that all article code was actually executed. Four corrected topic sets have exact output compared locally; this does not certify all 237 articles or browser visualizations.
 
+- BVD featured example: the original claimed 4/76 selections, but actual standalone Python output is 0/76. Removed the incorrect expected-output comment, recorded literal stdout in all five locale files and clarified the same-profile experiment does not reproduce time integration or paper-level validation. Algorithm unchanged.
+
 ## Technical prose pass
 
 Apply `technical-writing-style.md` to each of the 237 topic sets during the evidence audit. Maintain a readable, accurate editorial disclosure in About. No detector scores, fake personal anecdotes, or automatic synonym rewriting.
