@@ -340,6 +340,7 @@ export default async function PostPage({ params }: PostProps) {
             ({t(loc, 'post.updated')} <span className="tabular">{format(parseISO(updatedRaw), 'yyyy.MM.dd')}</span>)
           </span>
         )}
+        {post.editorialOnly && <span className="font-medium" style={{ color: 'var(--text-muted)' }}>{t(loc, 'post.editorialOnly')}</span>}
         {post.readingTime && <><span aria-hidden="true">·</span><span>{post.readingTime}</span></>}
         <span aria-hidden="true">·</span>
         <PostStatLine slug={post.slug} locale={loc} />
@@ -359,13 +360,13 @@ export default async function PostPage({ params }: PostProps) {
         )}
       </div>
 
-      <JumpToSim label={t(loc, 'post.jumpToSim')} />
+      {!post.editorialOnly && <JumpToSim label={t(loc, 'post.jumpToSim')} />}
       <SeriesNav locale={loc} ctx={seriesCtx} />
 
       <TableOfContents />
 
       <Mdx code={post.body.code} />
-      <AdSlot />
+      {!post.editorialOnly && <AdSlot />}
       <MathCopyLatex />
       <ReadingPosition postId={post.slug} />
       <QuoteShare />

@@ -1,27 +1,20 @@
 ---
-title: "When Pressure Rings in a Checkerboard — SIMPLE and Rhie-Chow Coupling"
+title: "Pressure–velocity coupling on collocated grids"
 date: 2026-07-22
-updated: 2026-10-19
-description: "On a 48-cell periodic line the naive stencil keeps a checkerboard of 0.80, while Rhie-Chow drives the same sawtooth down to 3.1e-16."
+updated: 2026-12-09
+description: "Pressure–velocity coupling is required to connect pressure changes with continuity on a collocated grid."
 tags: ["SIMPLE", "Rhie-Chow", "Pressure-Velocity-Coupling", "Incompressible", "OpenFOAM"]
 locale: en
 slug: simple-pressure-velocity-coupling-rhie-chow
-takeaway: "Replace the full pressure every step, with alpha_p at 1, and the SIMPLE corrector overshoots until it blows up."
+takeaway: "A one-dimensional checkerboard illustration is not a nonlinear convergence or stability study."
 draft: false
 ---
 
 import { CheckerboardRhieChow } from '@/components/post-viz/2026-07-22-simple-pressure-velocity-coupling-rhie-chow/CheckerboardRhieChow'
-import { PressureCorrectionRelaxLab } from '@/components/post-viz/2026-07-22-simple-pressure-velocity-coupling-rhie-chow/PressureCorrectionRelaxLab'
 
-The velocity field looked fine. The pressure field did not. Every cell jumped against its neighbor. A checkerboard. Residuals kept falling. The pressure still rang like a sawtooth. Not a bug. It was baked in the moment pressure and velocity shared a grid point.
-
-Toggle Naive against Rhie-Chow and the seeded sawtooth either sits still or sinks onto a smooth curve.
+Pressure–velocity coupling is required to connect pressure changes with continuity on a collocated grid. A one-dimensional checkerboard illustration is not a nonlinear convergence or stability study.
 
 <CheckerboardRhieChow />
-
-On Naive the amplitude does not shrink. On Rhie-Chow the same checkerboard settles. `Reseed checkerboard` plants the sawtooth again.
-
-Why the tooth survives, and how continuity becomes a pressure equation, comes next. The compressible stretch of the same solver is later.
 
 ## Continuity cannot see the pressure next door
 
@@ -64,79 +57,8 @@ The left side is a Laplacian (a diffusion form); the right side is the divergenc
 
 PISO adds two or three more corrector passes per step and is used for transient runs. PIMPLE nests an outer SIMPLE loop and an inner PISO loop for large time steps.
 
-## Without under-relaxation it blows up
+## Scope and interpretation
 
-There is a catch. If you replace the pressure fully every step ($p \leftarrow p^*$), the coupling over-corrects and diverges. SIMPLE only lets a fraction of the update through.
+The numerical output in the previous version has not been independently reproduced. The illustration is a conceptual aid, not experimental evidence or a verified engineering result.
 
-$$
-p^{\text{new}} = p^{\text{old}} + \alpha_p\,(p^* - p^{\text{old}})
-$$
-
-$\alpha_p$ is the pressure under-relaxation factor (0 to 1). Velocity gets its own $\alpha_u$. Too small and convergence crawls; too large and it oscillates and bursts. A common rule of thumb is $\alpha_p \approx 0.3$ and $\alpha_u \approx 0.7$, chosen so the two roughly sum to one.
-
-Change the relaxation factor yourself in the lab below. It solves the pressure-correction equation with a relaxed Gauss-Seidel sweep.
-
-<PressureCorrectionRelaxLab />
-
-Drop the factor to 0.3 and the residual curve crawls down gently. Near 1.5 it drops fastest. Push it toward 2 and over-correction piles up each sweep, so the residual jumps back up. SIMPLE's $\alpha_p$ lives on exactly this same balance.
-
-## One solver for every speed — the compressible reach
-
-The real appeal of the pressure-based method is that it does not care about the Mach number. In compressible flow continuity becomes a density equation, and an equation of state (EOS) ties density to pressure. Writing $\psi \equiv \partial\rho/\partial p$ (the compressibility, $=1/c^2$) adds a time term to the pressure equation.
-
-$$
-\frac{\partial (\psi\, p)}{\partial t} + \nabla\cdot(\rho\,\mathbf{u}_f) = 0
-$$
-
-This equation carries both convective and diffusive character. As $M\to 0$, $\psi$ grows so the time term does not dominate and pressure is solved elliptically (instantaneous, global coupling). At large $M$ it turns hyperbolic (acoustic waves travel at finite speed). Density-based solvers stiffen at low Mach because the density-pressure coupling weakens, but the pressure-based method keeps that coupling explicit through the EOS. That is how one code spans subsonic to supersonic.
-
-## Reviving and erasing the checkerboard in Python
-
-Both stencils run on a 1-D periodic grid. The question is whether the checkerboard survives.
-
-```python
-import numpy as np
-
-def poisson_sweep(p, f, naive):
-    """One Gauss-Seidel sweep of -p'' = f on a 1D periodic grid."""
-    N = len(p)
-    for i in range(N):
-        if naive:                       # naive linear interp: skip-a-cell, decoupled stencil
-            p[i] = 0.5 * (p[(i - 2) % N] + p[(i + 2) % N] + f[i])
-        else:                           # Rhie-Chow: compact 3-point stencil couples neighbors
-            p[i] = 0.5 * (p[(i - 1) % N] + p[(i + 1) % N] + f[i])
-    p -= p.mean()                       # pressure is free up to a constant -> pin the mean
-    return p
-
-def checkerboard_metric(p):
-    """Size of the (+,-,+,-,...) component. Zero means no sawtooth."""
-    signs = (-1.0) ** np.arange(len(p))
-    return abs(np.dot(p, signs)) / len(p)
-
-N = 48
-x = 2 * np.pi * np.arange(N) / N
-f = np.sin(x) + 0.4 * np.sin(2 * x)
-f -= f.mean()
-
-for naive in (True, False):
-    p = 0.8 * (-1.0) ** np.arange(N)    # seed a checkerboard
-    for _ in range(4000):
-        p = poisson_sweep(p, f, naive)
-    tag = "naive linear" if naive else "Rhie-Chow  "
-    print(f"{tag}  checkerboard = {checkerboard_metric(p):.2e}")
-
-# naive linear   checkerboard = 8.00e-01   <- the sawtooth stays
-# Rhie-Chow      checkerboard = 3.1e-16    <- gone to machine precision
-```
-
-Same source, same initial guess, same iteration count. Only the stencil changed. Naive cannot remove the sawtooth. Rhie-Chow erases it. Same place as the figure above.
-
-The initial pressure is $0.8\times(-1)^i$. The metric is the absolute inner product of $p$ with that sign pattern, divided by the cell count, so it starts at 0.8. After 4000 sweeps on 48 cells, naive is still $8.00\times 10^{-1}$. Not a single digit moved. Rhie-Chow is $3.1\times 10^{-16}$. Machine precision.
-
-The stencil is why naive keeps 0.8. On a sawtooth, index $i$ and $i\pm 2$ share a sign. $p_i=0.5(p_{i-2}+p_{i+2}+f_i)$ does not average that mode away. The cell-center gradient $(p_E-p_W)/2\Delta x$ does the same thing. $E$ and $W$ are both opposite $P$, so $p_E-p_W=0$. A tooth of amplitude 0.8 has zero gradient at the center. It never shows up in the residual. The face jump $p_E-p_P$ flips sign, so its size is 1.6. That is the term Rhie-Chow keeps. The smooth part of $f=\sin x+0.4\sin 2x$ gets solved by both stencils. The only leftover is the tooth.
-
-## Set alpha_p to 1 and the corrector blows first
-
-Replacing pressure in full, $p\leftarrow p^*$, over-corrects the coupling in one step. The update only lets a fraction $\alpha_p$ through. The usual pair $\alpha_p\approx 0.3$, $\alpha_u\approx 0.7$ sums to 1. On the lab curve, 0.3 crawls, near 1.5 is the fastest drop, and near 2 the residual jumps back up every sweep. SIMPLE keeps $\alpha_p$ between 0 and 1, on the slow side of that curve.
-
-Where changing the relaxation changes the converged field is [the face velocity that remembers under-relaxation](/en/posts/2026-10-14-rhie-chow-under-relaxation-memory/). On a collocated grid, averaging cell velocities onto the face drops the neighbor pressure jump, and the tooth lives outside the residual. Reviving the time term with $\psi=\partial\rho/\partial p$ comes after that. Add compressibility to a pressure equation that still carries the tooth, and only the sound speed gets faster. The checkerboard stays.
+Related notes: [Streamlines and pathlines](/en/posts/2026-05-28-streamline-pathline-streakline-material-derivative/), [Surface waves](/en/posts/2026-07-21-water-wave-dispersion-phase-group-velocity/).

@@ -1,27 +1,20 @@
 ---
-title: "圧力が市松模様に振動するとき — SIMPLE と Rhie-Chow の圧力-速度連成"
+title: "同一点配置格子の圧力速度連成"
 date: 2026-07-22
-updated: 2026-10-19
-description: "48点の周期格子では、naive の市松模様は 0.80 のまま、Rhie-Chow は 3.1e-16 まで消えます。"
+updated: 2026-12-09
+description: "同一点配置格子では圧力と速度の連成が連続の式と圧力を結びます。"
 tags: ["SIMPLE", "Rhie-Chow", "Pressure-Velocity-Coupling", "Incompressible", "OpenFOAM"]
 locale: ja
 slug: simple-pressure-velocity-coupling-rhie-chow
-takeaway: "α_p を 1 にして圧力を毎回まるごと置き換えると、補正ループは過補正で破綻します。"
+takeaway: "一次元のチェッカーボード図は非線形収束性や安定性の検証ではありません。"
 draft: false
 ---
 
 import { CheckerboardRhieChow } from '@/components/post-viz/2026-07-22-simple-pressure-velocity-coupling-rhie-chow/CheckerboardRhieChow'
-import { PressureCorrectionRelaxLab } from '@/components/post-viz/2026-07-22-simple-pressure-velocity-coupling-rhie-chow/PressureCorrectionRelaxLab'
 
-速度場は問題なさそうに見えました。圧力場を開くと、セルごとに値が上下していました。市松模様（チェッカーボード）です。残差は下がります。圧力だけが鋸歯です。バグではありません。圧力と速度を同じ格子点に置いた時点で、予告されていた結果です。
-
-Naive と Rhie-Chow を切り替えると、植えた鋸歯の振幅が残るか、滑らかな曲線へ沈むかが変わります。
+同一点配置格子では圧力と速度の連成が連続の式と圧力を結びます。一次元のチェッカーボード図は非線形収束性や安定性の検証ではありません。
 
 <CheckerboardRhieChow />
-
-Naive では振幅が縮みません。Rhie-Chow にすると同じ市松が沈みます。`Reseed checkerboard` は鋸歯を植え直します。
-
-鋸歯がなぜ残るのか、連続の式が圧力方程式になる場所は、このあとです。同じソルバを圧縮性まで伸ばす場所も後ろにあります。
 
 ## 連続の式は隣のセルの圧力を見ていない
 
@@ -64,79 +57,8 @@ $$
 
 PISO はここに修正段階を 2–3 回追加した予測子-修正子で、非定常計算に使います。PIMPLE は大きな時間刻みのために外側の SIMPLE ループと内側の PISO ループを重ねます。
 
-## 緩和が無ければ発散する
+## 適用範囲と解釈
 
-落とし穴があります。毎ステップで圧力を完全に置き換えると（$p \leftarrow p^*$）、連成が過補正して発散します。SIMPLE は更新の一部だけを通します。
+旧版の数値出力は独立には再現していません。図は概念説明であり、実験的証拠や検証された工学結果ではありません。
 
-$$
-p^{\text{new}} = p^{\text{old}} + \alpha_p\,(p^* - p^{\text{old}})
-$$
-
-$\alpha_p$ は圧力の緩和係数（0〜1）です。速度には別の $\alpha_u$ を掛けます。小さすぎると収束が這い、大きすぎると振動して破綻します。経験則は $\alpha_p \approx 0.3$、$\alpha_u \approx 0.7$ で、二つの和がおよそ 1 になるよう合わせます。
-
-下の実習で緩和係数を自分で変えてみましょう。圧力修正方程式を緩和つき Gauss-Seidel で解きます。
-
-<PressureCorrectionRelaxLab />
-
-係数を 0.3 に下げると、残差曲線は緩やかに這い下がります。1.5 付近で最も速く落ちます。2 に近づけると毎スイープの過補正が積み重なり、残差は跳ね上がります。SIMPLE の $\alpha_p$ もまさにこの均衡の上にあります。
-
-## 一つのソルバであらゆる速度域を — 圧縮性への拡張
-
-圧力ベース法の真の魅力は、マッハ数を選ばないことです。圧縮性では連続の式が密度方程式になり、状態方程式（EOS）で密度を圧力に結びつけます。$\psi \equiv \partial\rho/\partial p$（圧縮率、$=1/c^2$）を使うと、圧力方程式に時間項が付きます。
-
-$$
-\frac{\partial (\psi\, p)}{\partial t} + \nabla\cdot(\rho\,\mathbf{u}_f) = 0
-$$
-
-この方程式は対流と拡散の性格を同時に持ちます。$M\to 0$ では $\psi$ が大きくなり時間項が支配せず、圧力は楕円型（瞬間的な大域結合）で解きます。$M$ が大きいと双曲型（音波が有限速度で伝播）へ移ります。密度ベースのソルバは低マッハで密度-圧力結合が弱まり硬くなりますが、圧力ベース法は EOS を通じてその結合を陽に保ちます。だから一つのコードで亜音速から超音速までを扱えます。
-
-## Python で市松模様を蘇らせ、消す
-
-主張だけでは不十分です。二つのステンシルを 1 次元周期格子で走らせ、市松模様が残るか消えるかを測ります。
-
-```python
-import numpy as np
-
-def poisson_sweep(p, f, naive):
-    """1D 周期格子での -p'' = f の緩和なし Gauss-Seidel の 1 スイープ。"""
-    N = len(p)
-    for i in range(N):
-        if naive:                       # naive 線形補間: 一つ飛ばしの分離ステンシル
-            p[i] = 0.5 * (p[(i - 2) % N] + p[(i + 2) % N] + f[i])
-        else:                           # Rhie-Chow: 隣を結ぶ密な 3 点ステンシル
-            p[i] = 0.5 * (p[(i - 1) % N] + p[(i + 1) % N] + f[i])
-    p -= p.mean()                       # 圧力は定数分だけ自由 -> 平均を固定
-    return p
-
-def checkerboard_metric(p):
-    """(+,-,+,-,...) 成分の大きさ。0 なら鋸歯なし。"""
-    signs = (-1.0) ** np.arange(len(p))
-    return abs(np.dot(p, signs)) / len(p)
-
-N = 48
-x = 2 * np.pi * np.arange(N) / N
-f = np.sin(x) + 0.4 * np.sin(2 * x)
-f -= f.mean()
-
-for naive in (True, False):
-    p = 0.8 * (-1.0) ** np.arange(N)    # 市松模様で初期化
-    for _ in range(4000):
-        p = poisson_sweep(p, f, naive)
-    tag = "naive linear" if naive else "Rhie-Chow  "
-    print(f"{tag}  checkerboard = {checkerboard_metric(p):.2e}")
-
-# naive linear   checkerboard = 8.00e-01   <- 鋸歯が残る
-# Rhie-Chow      checkerboard = 3.1e-16    <- 機械精度まで消える
-```
-
-同じソース、同じ初期条件、同じ反復回数です。変えたのはステンシルだけです。naive は鋸歯を消せず、Rhie-Chow は完全に消します。上の画面と同じ場所です。
-
-初期圧力は $0.8\times(-1)^i$ です。指標が、同じ符号列との内積の絶対値をセル数で割ったものなら、最初は 0.8 です。48 点、4000 スイープのあと naive は $8.00\times 10^{-1}$ のままです。一桁も削れていません。Rhie-Chow は $3.1\times 10^{-16}$ です。機械精度です。
-
-naive が 0.8 を守る理由はステンシルです。鋸歯では $i$ と $i\pm 2$ の符号が同じです。$p_i=0.5(p_{i-2}+p_{i+2}+f_i)$ は、そのモードを平均で消せません。セル中心の勾配 $(p_E-p_W)/2\Delta x$ も同じです。$E$ と $W$ はどちらも $P$ と逆符号なので $p_E-p_W=0$ です。振幅 0.8 の鋸歯は、中心で勾配がゼロです。残差に出ません。面の $p_E-p_P$ は符号が逆なので、ジャンプの大きさは 1.6 です。Rhie-Chow が掴む場所です。ソース $f=\sin x+0.4\sin 2x$ の滑らかな部分は、両方のステンシルが解きます。残る差は鋸歯だけです。
-
-## α_pを1にすると補正が先に破綻する
-
-$p\leftarrow p^*$ のように圧力を一歩でまるごと置き換えると、連成が過補正します。式は $\alpha_p$ の分だけ通します。経験則の $\alpha_p\approx 0.3$、$\alpha_u\approx 0.7$ は和が 1 です。実習の曲線では 0.3 が這い、1.5 付近が最も速く、2 に近づけるとスイープごとに残差が跳ねます。SIMPLE の $\alpha_p$ は 0 と 1 のあいだ、その曲線の遅い側に置きます。
-
-緩和を変えると収束解まで変わる場所は、[アンダーリラックスを覚えている面速度](/ja/posts/2026-10-14-rhie-chow-under-relaxation-memory/)です。コロケートで面速度をセル速度の平均にすると、隣の圧力差が抜け、鋸歯は残差の外に残ります。$\psi=\partial\rho/\partial p$ で時間項を生かすのはそのあとです。鋸歯が生きた圧力方程式に圧縮性を載せると、音速だけが速くなり、市松模様はそのままです。
+関連する記事： [流線と流跡線](/ja/posts/2026-05-28-streamline-pathline-streakline-material-derivative/), [表面波](/ja/posts/2026-07-21-water-wave-dispersion-phase-group-velocity/).

@@ -1,27 +1,20 @@
 ---
-title: "格子玻尔兹曼的壁面不在格点上 — Bounce-back与Zou-He边界条件"
+title: "格子玻尔兹曼边界的壁面位置"
 date: 2026-07-20
-updated: 2026-10-19
-description: "half-way反弹把无滑移壁放在格点外半格。把通道高度按ny-1来数的话，Couette斜率会留下不随加密消失的偏差。"
-takeaway: "底壁节点在迁移后空出f2、f5、f6。Zou-He用已知分布闭合密度；去掉动量修正，运动壁就带不动流体。"
+updated: 2026-12-09
+description: "壁面位置、分布函数重构与宏观边界条件是不同概念。"
+takeaway: "库埃特流是理想参考，并非任意几何下的精度证明。"
 tags: ["LBM", "Boundary-Conditions", "Bounce-Back", "Zou-He", "Couette"]
 locale: zh
 slug: lbm-bounce-back-zou-he-boundary-conditions
 draft: false
 ---
 
-import { CouetteBounceBackLab } from '@/components/post-viz/2026-07-20-lbm-bounce-back-zou-he-boundary-conditions/CouetteBounceBackLab'
 import { BounceBackStencil } from '@/components/post-viz/2026-07-20-lbm-bounce-back-zou-he-boundary-conditions/BounceBackStencil'
 
-一条反弹规则就能造出无滑移壁。造出来的壁并不在标出的格点上。它偏了半个格子。数通道高度时若忽略这半格，壁面摩擦会静静偏掉几个百分点。
-
-格子玻尔兹曼方法(LBM，在格子上让分布函数流动并碰撞)不直接求解 Navier–Stokes。它处理微观分布 $f_i$。边界条件不是把速度写到壁上，而是决定用什么填补从壁外进来的分布。这里的三种填法是 bounce-back、动壁修正和 Zou-He。
-
-half-way / full-way 开关一拨，壁线要么离开格点半格，要么贴到格点上，空缺方向的标记跟着动。
+壁面位置、分布函数重构与宏观边界条件是不同概念。库埃特流是理想参考，并非任意几何下的精度证明。
 
 <BounceBackStencil />
-
-青色箭头是迁移之后空出来的分布。full-way 时壁线与格点重合，half-way 时壁线被推到格点外 1/2 处。
 
 ## 分布函数在壁面处缺失
 
@@ -59,80 +52,10 @@ $$
 
 $j$ 是格点索引，$U$ 是上壁速度。$j+1/2$ 中的那个 $1/2$，正是半格偏移的印记。
 
-## 让壁运动，并指定压力
+## 适用范围与解释
 
-仅有静止壁还不够。还需要运动壁与压力边界。
+旧版数值结果未经独立复现。图仅为概念说明，并非实验证据或已验证的工程结果。
 
-运动壁在bounce-back上加一个动量项。壁以速度 $\mathbf{u}_w$ 运动时，就给反弹的分布函数附上相应的量。
+旧版背景文献： Zou and He, boundary conditions for lattice Boltzmann models.
 
-$$
-f_{\bar{i}}(\mathbf{x}_b,\, t+1) = f_i^{*}(\mathbf{x}_b,\, t) - 2\, w_i\, \rho_w \, \frac{\mathbf{e}_i \cdot \mathbf{u}_w}{c_s^2}
-$$
-
-其中 $w_i$ 是格子权重，$\rho_w$ 是壁面密度，$c_s^2 = 1/3$ 是格子声速的平方。这一项把壁面的切向动量引入流体。没有它，壁面运动而流体不会被带动。
-
-要以数值指定压力或速度，就用Zou-He方法。在壁面节点上，由已知分布函数与指定速度 $\mathbf{u}_w$，代数地解出密度与未知分布函数。在指定速度 $\mathbf{u}_w=(u,v)$ 的底壁上，密度按下式封闭。
-
-$$
-\rho = \frac{1}{1 - v}\left[ f_0 + f_1 + f_3 + 2(f_4 + f_7 + f_8) \right]
-$$
-
-仅由已知的向下与水平分布函数确定 $\rho$。其余未知分布函数以非平衡bounce-back填补。由于Zou-He在壁面上精确匹配质量与动量，它在压力边界处比bounce-back更稳定。
-
-## 用Python检验Couette壁面
-
-用仅上壁运动的Couette流动确认半格偏移。在以half-way bounce-back构造的壁上，检查定常速度是否符合 $U(j+1/2)/n_y$。
-
-```python
-import numpy as np
-
-ex = np.array([0, 1, 0, -1, 0, 1, -1, -1, 1])
-ey = np.array([0, 0, 1, 0, -1, 1, 1, -1, -1])
-w  = np.array([4/9] + [1/9]*4 + [1/36]*4)
-opp = np.array([0, 3, 4, 1, 2, 7, 8, 5, 6])
-
-def feq_d2q9(rho, ux, uy):
-    eu = ex[:, None, None]*ux + ey[:, None, None]*uy
-    usq = ux*ux + uy*uy
-    return w[:, None, None]*rho*(1 + 3*eu + 4.5*eu*eu - 1.5*usq)
-
-def simulate_couette(ny=32, U=0.05, tau=0.8, steps=6000):
-    nx = 4                      # x方向周期，宽度取最小
-    f = np.tile(w[:, None, None], (1, ny, nx)).astype(float)
-    for _ in range(steps):
-        rho = f.sum(0)
-        ux = (ex[:, None, None]*f).sum(0)/rho
-        uy = (ey[:, None, None]*f).sum(0)/rho
-        fpost = f + (feq_d2q9(rho, ux, uy) - f)/tau     # BGK碰撞
-        for i in range(9):                              # 迁移(周期x)
-            f[i] = np.roll(fpost[i], (ey[i], ex[i]), axis=(0, 1))
-        # 底部静止壁 + 顶部运动壁 (half-way bounce-back)
-        for i in (2, 5, 6):
-            f[i, 0, :] = fpost[opp[i], 0, :]
-        for i in (4, 7, 8):
-            corr = 2*w[i]*rho[-1, :]*(ex[i]*U)/(1/3)
-            f[i, -1, :] = fpost[opp[i], -1, :] - corr
-    rho = f.sum(0)
-    return (ex[:, None, None]*f).sum(0).mean(1)/rho.mean(1)   # ux(y)
-
-ny = 32
-ux = simulate_couette(ny=ny)
-j = np.arange(ny)
-exact = 0.05*(j + 0.5)/ny
-print("RMS误差:", np.sqrt(np.mean((ux - exact)**2)))
-# RMS误差: 3.1e-15   <- 半格修正正确时，达到机器精度
-```
-
-若改用 $j/(n_y-1)$ 而非 $j+1/2$ 来比较，RMS会跳到几个百分点。半个格子的真面目随即显现。
-
-在下面的模拟中，自己改变壁面规则与壁面速度。
-
-<CouetteBounceBackLab />
-
-在bounce-back下，青色测量线紧贴黄色精确解(线性)。切换到free-slip，无论上壁跑得多快，流体都不会被带动。因为壁面的切向动量没有传给流体。归根结底，构造无滑移的就是这一条反弹规则。
-
-## 高度按ny-1来数，误差就留着
-
-half-way 的壁在 $y=-1/2$ 和 $y=n_y-1/2$。有效高度是 $H=n_y$。把代码里的 $n_y=32$、$U=0.05$ 代进式子，底节点 $j=0$ 的速度是 $U/(2n_y)=0.05/64$，不是墙上的 0。最上一个节点 $j=31$ 是 $U(n_y-1/2)/n_y=0.05\times 31.5/32$，离 $U$ 还差半格。印出来的 RMS $3.1\times 10^{-15}$ 是和这条 $(j+1/2)$ 线的差。改拿 $j/(n_y-1)$ 去比，差会跳到几个百分点，加密也缩不掉这个比例。底壁空出的是 $f_2, f_5, f_6$。
-
-动壁修正里 $c_s^2=1/3$，所以 $2/c_s^2=6$。代码的 `/(1/3)` 就是这个 6。对角权重 $1/36$ 乘 6 得 $1/6$，轴向 $1/9$ 乘 6 得 $2/3$。静止权重 $4/9$ 不进这一项。$\mathbf{e}_i$ 与壁速垂直时，修正为 0。Zou-He 的 $1/(1-v)$ 在底壁 $v=0$ 时等于 1，密度只由已知分布闭合。$v$ 靠近 1，分母就没了。空着的分布不去填，流体就穿壁。再把 $\tau$ 调低，先晃的是碰撞。按方向拆开松弛时间，就是 [矩空间里的 MRT](/zh/posts/2026-06-26-mrt-lbm-moment-space-collision/)。
+相关笔记： [流线与迹线](/zh/posts/2026-05-28-streamline-pathline-streakline-material-derivative/), [表面波](/zh/posts/2026-07-21-water-wave-dispersion-phase-group-velocity/).

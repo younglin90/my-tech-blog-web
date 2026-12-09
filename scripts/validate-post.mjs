@@ -15,7 +15,7 @@
  *
  * 검사 항목:
  *   1. frontmatter 필수 필드 (title, date, description, tags)
- *   2. viz 컴포넌트 ≥ 1 (post-viz import 또는 pre-built 컴포넌트 사용)
+ *   2. viz 컴포넌트 ≥ 1 (기존 글의 명시적 개념 노트 예외는 코드·viz 없는 경우만)
  *   3. 코드블록에 언어 명시 (` ``` ` 만 있고 lang 없으면 fail)
  *   4. KaTeX 멀티라인 블록 수식: $$가 같은 줄에 본문과 같이 있는 경우 (파서 오염 위험)
  *   5. 도입부 첫 문장 클리셰 검사 (locale별)
@@ -24,7 +24,6 @@
 
 import { readFileSync, statSync, readdirSync } from 'node:fs'
 import { execSync } from 'node:child_process'
-import { glob } from 'node:fs/promises'  // node 22+ 지원, 미지원 시 폴백 아래 readdir 사용
 import { join, basename } from 'node:path'
 
 const args = process.argv.slice(2)
@@ -70,6 +69,9 @@ const CLICHES = {
   zh: ['是必不可少的', '让我们来看看'],
   es: ['Es esencial', 'Vamos a ver', 'Es bien sabido que'],
 }
+
+// A fixed inventory of existing articles, not a bypass for new daily posts.
+const LEGACY_EDITORIAL_SLUGS = new Set(JSON.parse(readFileSync(new URL('../docs/editorial-audit-baseline.json', import.meta.url), 'utf8')).map(row => row.slug))
 
 const VIZ_NAMES = ['VelocityField', 'StreamLine', 'NumericalScheme', 'PressureContour', 'BoundaryCondition', 'NumericalDungeon', 'MachArchitect']
 
@@ -176,7 +178,12 @@ for (const file of files) {
   // 2. viz 컴포넌트 ≥ 1
   const hasPreBuilt = VIZ_NAMES.some((name) => new RegExp(`<${name}[\\s/>]`).test(body))
   const hasPostVizImport = /from ['"]@\/components\/post-viz\//.test(content)
-  if (!hasPreBuilt && !hasPostVizImport) {
+  const editorialOnly = /^editorialOnly:\s*true\s*$/m.test(fm)
+  const legacySlug = basename(file, '.mdx')
+  if (editorialOnly && (!LEGACY_EDITORIAL_SLUGS.has(legacySlug) || /^\s*(?:```|~~~)/m.test(body) || hasPreBuilt || hasPostVizImport || /^import\s/m.test(body) || /<[A-Z][A-Za-z0-9]*[\s/>]/.test(body))) {
+    errors.push('editorialOnly는 기존 감사 목록의 코드·컴포넌트 없는 개념 노트에만 허용')
+  }
+  if (!hasPreBuilt && !hasPostVizImport && !editorialOnly) {
     errors.push('viz 컴포넌트 0개 — post-viz custom 또는 pre-built(VelocityField 등) 1개 이상 필요')
   }
 

@@ -13,7 +13,6 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 const POSTS_DIR = 'src/content/posts/ko'
-const POST_VIZ_DIR = 'src/components/post-viz'
 const OUT = 'src/lib/viz-manifest.json'
 const REGISTRY_OUT = 'src/lib/viz-registry.tsx'
 
@@ -32,14 +31,6 @@ function listMdx(dir) {
   return readdirSync(dir).filter((n) => n.endsWith('.mdx')).map((n) => join(dir, n))
 }
 
-function listPostVizFolders() {
-  try {
-    return readdirSync(POST_VIZ_DIR, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && !d.name.startsWith('_'))
-      .map((d) => d.name)
-  } catch { return [] }
-}
-
 const items = []  // { component, type: 'pre-built'|'custom', postSlug, postTitle, postUrl, file? }
 
 for (const file of listMdx(POSTS_DIR)) {
@@ -49,6 +40,7 @@ for (const file of listMdx(POSTS_DIR)) {
   const title = titleMatch ? titleMatch[1] : slug
   const draftMatch = content.match(/^draft:\s*(true|false)/m)
   if (draftMatch && draftMatch[1] === 'true') continue
+  if (/^editorialOnly:\s*true\s*$/m.test(content)) continue
 
   // pre-built JSX: <Foo ...
   for (const name of PRE_BUILT) {
@@ -70,6 +62,7 @@ for (const file of listMdx(POSTS_DIR)) {
   while ((m = importRe.exec(content)) !== null) {
     const [, names, folder, fileName] = m
     for (const n of names.split(',').map((s) => s.trim())) {
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(n) || !new RegExp(`<${n}[\\s/>]`).test(content)) continue
       items.push({
         component: n,
         type: 'custom',
@@ -83,61 +76,18 @@ for (const file of listMdx(POSTS_DIR)) {
   }
 }
 
-// 폴더 존재하지만 import 안된 것도 추가 (orphan)
-const importedFolders = new Set(items.filter((i) => i.type === 'custom').map((i) => i.file?.match(/post-viz\/([^/]+)/)?.[1]).filter(Boolean))
-for (const folder of listPostVizFolders()) {
-  if (importedFolders.has(folder)) continue
-  // 안에 .tsx 있으면 등록 (포스트 미연결)
-  try {
-    const files = readdirSync(join(POST_VIZ_DIR, folder)).filter((n) => n.endsWith('.tsx'))
-    for (const f of files) {
-      items.push({
-        component: f.replace(/\.tsx$/, ''),
-        type: 'custom-orphan',
-        postSlug: '',
-        postTitle: folder,
-        postUrl: '',
-        file: `src/components/post-viz/${folder}/${f}`,
-      })
-    }
-  } catch {}
-}
+// Gallery only exposes visualizations actually used by published articles.
+// A withdrawn or unused component is not an independently published demo.
 
 writeFileSync(OUT, JSON.stringify(items, null, 2))
 console.log(`✅ viz manifest 생성: ${items.length}개 항목 → ${OUT}`)
 
-function listCustomComponents() {
-  const components = []
-  for (const folder of listPostVizFolders()) {
-    let files = []
-    try {
-      files = readdirSync(join(POST_VIZ_DIR, folder)).filter((n) => n.endsWith('.tsx'))
-    } catch {
-      continue
-    }
-
-    for (const fileName of files) {
-      const filePath = join(POST_VIZ_DIR, folder, fileName)
-      const raw = readFileSync(filePath, 'utf-8')
-      const exportMatch = raw.match(/export\s+function\s+([A-Za-z][A-Za-z0-9_]*)\s*\(/)
-        ?? raw.match(/export\s+const\s+([A-Za-z][A-Za-z0-9_]*)\s*=/)
-      const component = exportMatch?.[1] ?? fileName.replace(/\.tsx$/, '')
-      components.push({
-        component,
-        importPath: `@/components/post-viz/${folder}/${fileName.replace(/\.tsx$/, '')}`,
-      })
-    }
-  }
-  return components
-}
-
-const registryEntries = [
-  ...PRE_BUILT.map((component) => ({
-    component,
-    importPath: PRE_BUILT_IMPORTS[component],
-  })),
-  ...listCustomComponents(),
-]
+const registryEntries = items.map(item => ({
+  component: item.component,
+  importPath: item.type === 'pre-built'
+    ? PRE_BUILT_IMPORTS[item.component]
+    : item.file.replace(/^src\//, '@/').replace(/\.tsx$/, ''),
+}))
 
 const seen = new Set()
 const registry = registryEntries

@@ -1,0 +1,154 @@
+# Editorial review batch 07 — 2026-12-09
+
+All remaining 137 baseline topic sets were edited in the five locales (685 MDX). Of these, 102 are conceptual notes with unsupported numerical examples and operational demonstrations withdrawn; 35 retain general explanatory material with corrected claims and explicit scope. No solver or specialized numerical execution was performed in this wave, and its changes do not imply numerical or experimental validation.
+
+The fixed baseline is 237 topics and 1,185 localized files. Batches 1–5 cover 13, batch 6 covers 87, and batch 7 covers 137; together their slugs exactly match the baseline. No previously published article was made a draft or removed; existing noindex status remains unchanged. The actual-output checks in earlier batches are limited to the cited educational cases. The homepage highlights only selected examples with actual output evidence.
+
+## Combined verification
+
+- MDX validator: all 685 revised files passed, no internal-link warnings after adding relevant reviewed readings.
+- Existing public inventory and five-locale scope parity checked; 10 static/AdSense tests passed.
+- Concept notes have explicit reader-facing scope; no empty simulation jump or ad slot on these notes.
+- The gallery and generated component registry include only visualizations actually referenced by a published non-editorial article. Unreferenced or withdrawn demos are not listed.
+- The legacy editor-only flag is limited to baseline articles with no code fences or rendered executable component. New daily posts still require the original strict output and visualization gates.
+- Full production build and deployment verification remain separate; no claim of AdSense approval or complete CFD validation.
+
+## Topic dispositions
+
+- `2026-03-27-simpleFoam-pressure-divergence`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-04-20-discontinuous-galerkin-method-cfd`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-04-25-teno-low-dissipation-shock-capturing`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-04-29-sph-meshfree-particle-hydrodynamics`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-03-orlando-bonaventura-ap-imex-nonideal-gas`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-07-circulation-lift-kutta-joukowski`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-09-saurel-2009-pressure-relaxation-multiphase`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-10-demou-non-oberbeck-boussinesq-pressure-split`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-12-laval-nozzle-supersonic-paradox`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-13-von-neumann-artificial-viscosity-1950`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-15-peskin-ibm-direct-forcing-discrete-delta`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-17-hope-collins-2022-lowmach-artificial-diffusion`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-18-godunov-exact-riemann-shock-tube`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-19-darcy-forchheimer-brinkman-porous-flow`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-20-positivity-preserving-flux-limiter`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-22-polar-fvm-wellbalanced-angular-momentum`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-23-chamarthi-2025-wave-appropriate-thinc-mp5`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-24-mood-subcell-limiter-dg-euler`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-25-lbm-equilibrium-hermite-d2q9`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-26-jet-in-crossflow-vortex-pair-strouhal`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-29-nscbc-nonreflecting-outflow-boundary`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-30-peluchon-acoustic-transport-imex`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-05-31-gpe-mstacs-iteration-free-twophase`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-03-euler-eigensystem-general-normal`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-05-ghost-fluid-method-sharp-interface`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-06-weston-block-preconditioner-jfnk`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-06-07-drl-synthetic-jet-airfoil-flow-control`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-09-drag-crisis-boundary-layer-separation`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-10-entropic-lattice-boltzmann-h-theorem`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-06-12-rotating-reference-frame-mrf`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-13-teno-thinc-shock-resolving-reconstruction`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-18-de-laval-nozzle-choked-flow`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-19-ausm-flux-vector-splitting`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-20-grp-single-stage-kapila`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-22-lu-sgs-implicit-time-integration`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-06-26-mrt-lbm-moment-space-collision`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-06-27-baer-nunziato-seven-equation-two-phase`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-06-28-implicit-surface-tension-capillary-timestep`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-06-29-ser-cfl-ramping-pseudo-transient`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-07-03-chorin-projection-fractional-step`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-07-04-jin-xin-suliciu-relaxation-scheme`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-07-tab-droplet-breakup-weber`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-11-acoustic-convective-splitting-lagrange-projection`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-12-bubble-dynamics-keller-miksis-bjerknes`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-13-roe-approximate-riemann-solver-entropy-fix`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-14-kelvin-helmholtz-instability-billows`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-16-magnus-effect-spinning-ball-lift`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-18-four-equation-interface-equilibrium`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-19-parasitic-currents-surface-tension`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-07-20-lbm-bounce-back-zou-he-boundary-conditions`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-07-22-simple-pressure-velocity-coupling-rhie-chow`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-07-25-interface-sharpening-anti-diffusion`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-26-imex-tvd-ap-low-mach`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-27-lbm-forcing-term-guo-shan-chen-edm`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-07-28-turbulent-flame-speed-damkohler-bending`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-07-30-evaporation-source-term-d2-law-lee-model`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-02-coupled-pressure-based-linearisation-all-mach`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-03-immersed-boundary-direct-forcing-delta-kernel`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-08-04-nscbc-nonreflecting-outlet-sigma`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-05-positivity-preserving-flux-limiter`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-06-oblique-shock-train-supersonic-inlet`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-09-tv-flux-splitting-baer-nunziato`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-10-amr-tagging-and-refluxing`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-08-16-vof-interface-advection-cfl-limit`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-08-18-conservative-vs-primitive-shock-speed`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-21-nonideal-lbm-pressure-vs-freeenergy-forcing`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-08-23-two-fluid-model-hyperbolicity-interfacial-pressure`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-24-lbm-boundary-node-unknown-pdf-framework`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-08-27-coriolis-rothalpy-rotating-frame-energy`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-08-29-block-preconditioner-acoustic-cfl-loop-gain`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-08-30-implicit-surface-tension-timestep-window`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-02-lbm-amr-nonequilibrium-rescale`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-04-lbm-double-distribution-prandtl`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-05-hypersonic-sphere-pair-shock-surfing`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-09-06-abgrall-criterion-nonconservative-term`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-07-stl-voxelization-lbm-boundary-links`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-08-droplet-drag-deformation-vaporization`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-09-14-torsion-stress-function-duct-flow-poisson`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-15-dynamic-smagorinsky-germano-identity`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-16-lbm-cubic-defect-galilean-invariance`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-18-conservative-allen-cahn-lbm-interface`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-19-semi-implicit-pressure-linf-flattener`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-20-curl-involution-staggered-twophase`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-21-power-law-lbm-local-relaxation-time`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-22-flamelet-scalar-dissipation-extinction`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-09-23-multicomponent-lbm-correction-velocity`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-09-24-kelvin-wake-angle-depth-froude`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-25-lbm-amr-recursive-time-cycle`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-27-all-mach-twophase-enthalpy-stiffness`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-28-lbm-half-step-viscosity-taylor-expansion`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-09-30-lbm-forcing-term-third-moment-limit`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-10-02-nphase-allen-cahn-pairwise-tension`: editorial review; retained general educational exposition with explicit limitations. No numerical execution in this batch.
+- `2026-10-03-compressible-vof-compressibility-factor`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-06-flamelet-library-slf-fpv-progress-variable`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-07-sod-vortex-order-verification`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-09-conservative-allen-cahn-curvature-term`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-10-toro-vazquez-split-pressure-wave-speed`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-14-rhie-chow-under-relaxation-memory`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-15-knudsen-transition-particle-heating-sherman`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-17-tetrahedral-cluster-bluntness-separation`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-18-murrone-guillard-wood-sound-speed`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-19-two-population-lb-quasi-equilibrium-viscous-heating`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-20-prony-two-term-drag-settling-sphere`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-22-reverse-rate-kp-kc-unit-dissociation`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-23-shan-chen-velocity-shift-forcing-tau-squared-stress`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-24-compressive-beta-limiter-volume-fraction`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-25-mstacs-slope-three-courant-limit`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-26-korteweg-stress-anisotropy-surface-tension`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-27-presumed-beta-pdf-mean-flame-temperature`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-28-guo-forcing-missing-half-force-kolmogorov`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-30-dual-time-steady-preconditioner-inner-iterations`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-10-31-pressure-based-bn-non-disturbance`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-01-rs-imex-two-fluid-material-cfl`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-06-lu-sgs-factorization-error-cfl-limit`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-07-dumbser-casulli-conservative-semi-implicit`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-09-compressible-simple-pressure-correction-psi-term`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-10-lumped-vortex-quarter-three-quarter-rule`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-15-mmacm-ex-downwind-sharpening-timestep`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-16-crank-nicolson-vof-negative-density`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-17-rayleigh-flow-thermal-choking-combustor`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-19-nasa-polynomial-adiabatic-flame-temperature`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-21-linearly-implicit-enthalpy-density-ratio`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-22-jin-xin-relaxation-linear-implicit-pressure`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-26-point-particle-source-kernel`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-28-theta-blend-acoustic-damping`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-11-29-hllc-low-mach-velocity-reconstruction`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-12-02-preconditioned-roe-low-mach-pseudo-time`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-12-05-five-equation-temperature-equilibrium-compact-lambda`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-12-06-all-mach-semi-implicit-acoustic-damping`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `2026-12-09-preconditioning-viscous-cutoff-velocity`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `compressible-multiphase-intro`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `five-equation-model`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `interface-capturing`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `mach-architect`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `numerical-dungeon`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `rhie-chow-multiphase`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.
+- `riemann-solvers`: concept-note; unsupported operational details and numerical reproduction claims withdrawn. No numerical execution in this batch.

@@ -31,6 +31,8 @@ Google's [site readiness guidance](https://support.google.com/adsense/answer/729
 
 - Batch 06: 87 additional topic sets reviewed and corrected in five locales. Per-topic evidence and distinction between actually run examples, editorial-only corrections and observed failure: `editorial-review-batch-06.md`; machine-readable reviewed slugs: `editorial-review-batch-06.json`. Homepage curation now links four examples with actual output evidence, not unverified or withdrawn examples.
 
+- Batch 07: all remaining 137 topic sets reviewed and edited in five locales; 102 conceptual notes without numerical reproduction, 35 general explanatory notes with limitations, no new numerical runs. Per-topic dispositions: `editorial-review-batch-07.json` and `.md`. All 237 baseline topics now have an editorial disposition; no baseline URLs removed. Gallery limited to published referenced visualizations.
+
 ## Technical prose pass
 
 Apply `technical-writing-style.md` to each of the 237 topic sets during the evidence audit. Maintain a readable, accurate editorial disclosure in About. No detector scores, fake personal anecdotes, or automatic synonym rewriting.
@@ -39,5 +41,5 @@ Apply `technical-writing-style.md` to each of the 237 topic sets during the evid
 
 1. Dean flow: corrected; don't treat the revised conceptual note as a verified simulation.
 2. Inspect the four homepage featured examples and their evidence before promoting them as reproducible; compare displayed output with real runtime and reference solution.
-3. Review every flagged topic set, then unflagged sets. Read primary sources, check units and assumptions, verify safe standalone examples against independent reference, correct all translations, and record actual evidence per topic. Do not execute arbitrary snippets or externally dependent examples without review.
+3. Baseline editorial review complete across all 237 topics. Independent numerical verification is limited to the safe examples documented in the prior batches. New original examples should be added only with genuine evidence and human editorial oversight.
 4. Check rendered site, ownership meta, ads.txt, accessibility, navigation, static route behavior and review dashboard reason. Only request another review when actual quality work is complete.

@@ -1,27 +1,20 @@
 ---
-title: "In Lattice Boltzmann, the Wall Isn't on the Node — Bounce-Back and Zou-He Boundaries"
+title: "Wall location in lattice Boltzmann boundaries"
 date: 2026-07-20
-updated: 2026-10-19
-description: "Half-way bounce-back puts the wall a half-cell off the node. Couette speed is U(j+1/2)/ny. Height ny-1 leaves friction bias that refinement never clears."
-takeaway: "After streaming, a bottom node is missing f2, f5, and f6. Zou-He closes density from the known populations; drop the momentum term and a moving wall never drags the fluid."
+updated: 2026-12-09
+description: "Wall location, population reconstruction and the macroscopic boundary condition are separate concepts."
+takeaway: "Couette flow is an ideal reference, not proof that a particular boundary treatment is accurate for every geometry."
 tags: ["LBM", "Boundary-Conditions", "Bounce-Back", "Zou-He", "Couette"]
 locale: en
 slug: lbm-bounce-back-zou-he-boundary-conditions
 draft: false
 ---
 
-import { CouetteBounceBackLab } from '@/components/post-viz/2026-07-20-lbm-bounce-back-zou-he-boundary-conditions/CouetteBounceBackLab'
 import { BounceBackStencil } from '@/components/post-viz/2026-07-20-lbm-bounce-back-zou-he-boundary-conditions/BounceBackStencil'
 
-A single bounce rule builds a no-slip wall. The wall you get does not sit on the node you marked. It sits half a cell off. Miss that half cell when the channel height is counted, and wall friction drifts by a few percent.
-
-Lattice Boltzmann (stream and collide distributions $f_i$ on a lattice) does not solve Navier–Stokes directly. A boundary condition is not a velocity written onto the wall. It is a choice of how to fill the populations that should have entered from outside. Three fillers show up here: bounce-back, the moving-wall correction, and Zou-He.
-
-The half-way / full-way toggle moves the wall line a half-cell off the node or onto it, and the empty-direction marks move with it.
+Wall location, population reconstruction and the macroscopic boundary condition are separate concepts. Couette flow is an ideal reference, not proof that a particular boundary treatment is accurate for every geometry.
 
 <BounceBackStencil />
-
-The cyan arrows are the populations left empty after streaming. Full-way lays the wall line on the node. Half-way pushes that line half a cell outside.
 
 ## The distributions go missing at the wall
 
@@ -61,80 +54,10 @@ $$
 
 where $j$ is the node index and $U$ is the top-wall speed. The $1/2$ in $j+1/2$ is the fingerprint of the half-cell offset.
 
-## Move the wall, and set the pressure
+## Scope and interpretation
 
-A stationary wall alone is not enough. You need moving walls and pressure boundaries.
+The numerical output in the previous version has not been independently reproduced. The illustration is a conceptual aid, not experimental evidence or a verified engineering result.
 
-A moving wall adds a momentum term to bounce-back. If the wall moves at velocity $\mathbf{u}_w$, the reflected distribution carries that much extra.
+Background reference from the original article: Zou and He, boundary conditions for lattice Boltzmann models.
 
-$$
-f_{\bar{i}}(\mathbf{x}_b,\, t+1) = f_i^{*}(\mathbf{x}_b,\, t) - 2\, w_i\, \rho_w \, \frac{\mathbf{e}_i \cdot \mathbf{u}_w}{c_s^2}
-$$
-
-where $w_i$ is the lattice weight, $\rho_w$ the wall density, and $c_s^2 = 1/3$ the squared lattice speed of sound. This term pulls the wall's tangential momentum into the fluid. Without it, the wall can move and the fluid never follows.
-
-To prescribe pressure or velocity as values, use the Zou-He method. At the wall node, the known distributions and the prescribed velocity $\mathbf{u}_w$ let you solve algebraically for the density and the unknown distributions. At a bottom wall with prescribed velocity $\mathbf{u}_w=(u,v)$, the density closes as:
-
-$$
-\rho = \frac{1}{1 - v}\left[ f_0 + f_1 + f_3 + 2(f_4 + f_7 + f_8) \right]
-$$
-
-The density comes from the known downward and horizontal distributions alone. The remaining unknowns are filled by a non-equilibrium bounce-back. Because Zou-He matches mass and momentum exactly at the wall, it is steadier than bounce-back at pressure boundaries.
-
-## Verify the Couette wall in Python
-
-A Couette flow with only the top wall moving confirms the half-cell offset. On a wall built with half-way bounce-back, check that the steady velocity matches $U(j+1/2)/n_y$.
-
-```python
-import numpy as np
-
-ex = np.array([0, 1, 0, -1, 0, 1, -1, -1, 1])
-ey = np.array([0, 0, 1, 0, -1, 1, 1, -1, -1])
-w  = np.array([4/9] + [1/9]*4 + [1/36]*4)
-opp = np.array([0, 3, 4, 1, 2, 7, 8, 5, 6])
-
-def feq_d2q9(rho, ux, uy):
-    eu = ex[:, None, None]*ux + ey[:, None, None]*uy
-    usq = ux*ux + uy*uy
-    return w[:, None, None]*rho*(1 + 3*eu + 4.5*eu*eu - 1.5*usq)
-
-def simulate_couette(ny=32, U=0.05, tau=0.8, steps=6000):
-    nx = 4                      # periodic in x, minimal width
-    f = np.tile(w[:, None, None], (1, ny, nx)).astype(float)
-    for _ in range(steps):
-        rho = f.sum(0)
-        ux = (ex[:, None, None]*f).sum(0)/rho
-        uy = (ey[:, None, None]*f).sum(0)/rho
-        fpost = f + (feq_d2q9(rho, ux, uy) - f)/tau     # BGK collision
-        for i in range(9):                              # streaming (periodic x)
-            f[i] = np.roll(fpost[i], (ey[i], ex[i]), axis=(0, 1))
-        # bottom stationary wall + moving top wall (half-way bounce-back)
-        for i in (2, 5, 6):
-            f[i, 0, :] = fpost[opp[i], 0, :]
-        for i in (4, 7, 8):
-            corr = 2*w[i]*rho[-1, :]*(ex[i]*U)/(1/3)
-            f[i, -1, :] = fpost[opp[i], -1, :] - corr
-    rho = f.sum(0)
-    return (ex[:, None, None]*f).sum(0).mean(1)/rho.mean(1)   # ux(y)
-
-ny = 32
-ux = simulate_couette(ny=ny)
-j = np.arange(ny)
-exact = 0.05*(j + 0.5)/ny
-print("RMS error:", np.sqrt(np.mean((ux - exact)**2)))
-# RMS error: 3.1e-15   <- with the half-cell fix, machine precision
-```
-
-Compare against $j/(n_y-1)$ instead of $j+1/2$ and the RMS jumps to a few percent. The half cell reveals itself at once.
-
-In the simulation below, change the wall rule and the wall speed yourself.
-
-<CouetteBounceBackLab />
-
-With bounce-back, the cyan measured line hugs the yellow exact (linear) solution. Switch to free-slip and no matter how fast the top wall runs, the fluid never follows. The wall's tangential momentum is not transmitted to the fluid. What makes no-slip, in the end, is this one bounce rule.
-
-## Counting the height as ny-1 leaves an error that stays
-
-Half-way walls sit at $y=-1/2$ and $y=n_y-1/2$. The effective height is $H=n_y$. Drop the code values $n_y=32$ and $U=0.05$ into the line and the bottom node $j=0$ moves at $U/(2n_y)=0.05/64$. Not zero. The top node $j=31$ is $U(n_y-1/2)/n_y=0.05\times 31.5/32$, short of $U$ by half a cell. The printed RMS $3.1\times 10^{-15}$ is the gap against that $(j+1/2)$ line. Compare with $j/(n_y-1)$ and the gap jumps to a few percent. Refinement does not shrink the ratio. The empty directions on the bottom are $f_2, f_5, f_6$.
-
-The moving-wall correction has $c_s^2=1/3$, so $2/c_s^2=6$. The code's `/(1/3)` builds that 6. A diagonal weight $1/36$ times 6 is $1/6$. A cardinal weight $1/9$ times 6 is $2/3$. The rest weight $4/9$ never enters the term. If $\mathbf{e}_i$ is normal to the wall velocity, the correction is 0. Zou-He's factor $1/(1-v)$ is 1 on a bottom wall with $v=0$, and the density closes from the known populations alone. As $v$ approaches 1 the denominator vanishes. Leave the empty populations untouched and the fluid passes through the wall. Push $\tau$ lower and the collision starts to shake first. Splitting the relaxation by direction is the step into [moment-space MRT](/en/posts/2026-06-26-mrt-lbm-moment-space-collision/).
+Related notes: [Streamlines and pathlines](/en/posts/2026-05-28-streamline-pathline-streakline-material-derivative/), [Surface waves](/en/posts/2026-07-21-water-wave-dispersion-phase-group-velocity/).
