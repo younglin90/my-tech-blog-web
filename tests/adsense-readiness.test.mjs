@@ -112,3 +112,52 @@ test('visualization gallery exposes only registered references in published non-
   const registered = [...registry.matchAll(/^\s*"([A-Za-z0-9_]+)": lazyViz\(/gm)].map(m => m[1])
   assert.deepEqual(new Set(registered), new Set(manifest.map(item => item.component)))
 })
+
+test('depth audit covers each baseline topic once without pretending locale versions are unique topics', () => {
+  const baseline = JSON.parse(read('docs/editorial-audit-baseline.json'))
+  const audit = JSON.parse(read('docs/depth-quality-inventory.json'))
+  assert.equal(audit.stats.topics, baseline.length)
+  assert.equal(audit.stats.localeFiles, baseline.length * locales.length)
+  assert.deepEqual(new Set(audit.topics.map(row => row.slug)), new Set(baseline.map(row => row.slug)))
+  assert.equal(audit.topics.length, baseline.length)
+  assert.equal(Object.values(audit.stats.evidenceClasses).reduce((a, b) => a + b, 0), baseline.length)
+})
+
+if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
+  test('archive distinguishes concept notes from technical articles while preserving public links', () => {
+    const baseline = JSON.parse(read('docs/editorial-audit-baseline.json'))
+    for (const locale of locales) {
+      const page = read(`out/${locale}/posts/index.html`)
+      assert.ok(page.includes('id="articles"'), locale)
+      assert.ok(page.includes('id="notes"'), locale)
+      const translations = JSON.parse(read(`src/i18n/${locale}.json`))
+      assert.ok(page.includes(translations['archive.technicalArticles']), locale)
+      assert.ok(page.includes(translations['archive.conceptNotes']), locale)
+      for (const post of baseline) {
+        if (!post.published) continue
+        assert.ok(page.includes(`href="/${locale}/posts/${post.slug}/"`), post.slug)
+      }
+    }
+  })
+}
+
+test('consolidated reference pages link to their retained resource and no longer claim independent evidence', () => {
+  const pairs = [
+    ['2026-08-05-positivity-preserving-flux-limiter', '2026-05-20-positivity-preserving-flux-limiter'],
+    ['2026-08-04-nscbc-nonreflecting-outlet-sigma', '2026-05-29-nscbc-nonreflecting-outflow-boundary'],
+    ['2026-08-30-implicit-surface-tension-timestep-window', '2026-06-28-implicit-surface-tension-capillary-timestep'],
+    ['2026-10-14-rhie-chow-under-relaxation-memory', '2026-10-21-jacobi-stopping-rule-finer-grid-error'],
+    ['2026-10-28-guo-forcing-missing-half-force-kolmogorov', '2026-07-27-lbm-forcing-term-guo-shan-chen-edm'],
+    ['2026-10-09-conservative-allen-cahn-curvature-term', '2026-09-18-conservative-allen-cahn-lbm-interface'],
+  ]
+  for (const locale of locales) {
+    for (const [reference, retained] of pairs) {
+      const old = read(`src/content/posts/${locale}/${reference}.mdx`)
+      assert.match(old, /^noindex: true$/m)
+      assert.match(old, /^editorialOnly: true$/m)
+      assert.ok(old.includes(`/${locale}/posts/${retained}/`))
+      assert.doesNotMatch(old, /^import\s|^\s*\x60{3}/m)
+      assert.ok(existsSync(new URL(`src/content/posts/${locale}/${retained}.mdx`, root)))
+    }
+  }
+})

@@ -54,13 +54,12 @@ export default async function ArchivePage({ params }: ArchiveProps) {
   const posts = postsForLocale(loc).sort((a, b) => compareDesc(parseISO(a.date), parseISO(b.date)))
   const total = posts.length
 
-  // 연도별 그룹 (최신 연도 먼저)
-  const byYear = new Map<string, typeof posts>()
-  for (const p of posts) {
-    const y = p.date.slice(0, 4)
-    if (!byYear.has(y)) byYear.set(y, [])
-    byYear.get(y)!.push(p)
-  }
+  // Distinguish concept notes from longer technical articles; both remain available.
+  // Neither grouping asserts that every example has been independently validated.
+  const collections = [
+    { key: 'articles', title: t(loc, 'archive.technicalArticles'), posts: posts.filter(p => !p.editorialOnly) },
+    { key: 'notes', title: t(loc, 'archive.conceptNotes'), posts: posts.filter(p => p.editorialOnly) },
+  ]
 
   const itemListJsonLd = {
     '@context': 'https://schema.org',
@@ -117,19 +116,30 @@ export default async function ArchivePage({ params }: ArchiveProps) {
         </p>
       </div>
 
-      {Array.from(byYear.entries()).map(([year, group]) => (
-        <section key={year} className="mb-10">
-          <div
-            className="mono mb-3 flex items-baseline gap-3 border-b pb-1.5"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            <span className="tabular" style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
-              {year}
-            </span>
-            <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>
-              {t(loc, 'archive.yearCount', { count: String(group.length) })}
-            </span>
-          </div>
+      <p className="mb-6 text-sm" style={{ color: 'var(--text-muted)' }}>
+        {t(loc, 'archive.evidenceScope')}
+      </p>
+      <nav aria-label={t(loc, 'archive.guideTitle')} className="mb-10 border rounded-lg p-4" style={{ borderColor: 'var(--border)' }}>
+        <h2 className="display mb-2 font-semibold">{t(loc, 'archive.guideTitle')}</h2>
+        <ul className="m-0 space-y-3 list-none p-0 text-sm">
+          {[
+            ['archive.guideResidual', '2026-04-22-cfd-linear-solvers-krylov'],
+            ['archive.guideMesh', '2026-05-27-delaunay-bowyer-watson-empty-circumcircle'],
+            ['archive.guideGradient', '2026-07-17-least-squares-gradient-reconstruction-unstructured'],
+            ['archive.guideFlow', '2026-05-28-streamline-pathline-streakline-material-derivative'],
+          ].map(([key, slug]) => (
+            <li key={slug}>
+              <Link className="underline underline-offset-2" href={`/${loc}/posts/${slug}/`}>{t(loc, key)}</Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {collections.map(({ key, title, posts: group }) => (
+        <section key={key} id={key} className="mb-10">
+          <h2 className="mb-3 flex items-baseline gap-3 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
+            <span className="display" style={{ fontSize: 21, fontWeight: 700, color: 'var(--text)' }}>{title}</span>
+            <span className="mono tabular" style={{ fontSize: 11, color: 'var(--text-faint)' }}>{group.length}</span>
+          </h2>
           <ul className="m-0 list-none p-0">
             {group.map((p) => {
               const day = dayMeta(p.date)
@@ -142,9 +152,9 @@ export default async function ArchivePage({ params }: ArchiveProps) {
                     <time
                       dateTime={p.date}
                       className="mono tabular shrink-0"
-                      style={{ fontSize: 11, color: 'var(--text-faint)', minWidth: 62 }}
+                      style={{ fontSize: 11, color: 'var(--text-faint)', minWidth: 88 }}
                     >
-                      {format(parseISO(p.date), 'MM.dd')}
+                      {format(parseISO(p.date), 'yyyy.MM.dd')}
                     </time>
                     <span
                       className="mono shrink-0"
