@@ -1,9 +1,9 @@
 ---
-title: "Choosing a CFD Linear Solver: Comparing Convergence Speeds from Jacobi to BiCGSTAB"
+title: "Jacobi and CG: comparing iteration count with the actual residual"
 date: 2026-04-22
-updated: 2026-10-19
-description: "On a 60-unknown Poisson system Jacobi is still at residual 2.11e-2 after 2000 sweeps, while CG reaches 1.87e-13 in exactly 60 steps."
-takeaway: "CG finishes in N steps only while the matrix stays SPD. Once advection breaks the symmetry, the solver name has to change."
+updated: 2026-12-09
+description: "Check the relative residual and stopping condition on a 60-unknown system."
+takeaway: "An iteration count does not establish convergence."
 tags: ["Algorithms", "Linear-Solver", "Krylov", "Numerical-Analysis"]
 draft: false
 series: "numerical-methods"
@@ -11,7 +11,7 @@ series: "numerical-methods"
 
 import { KrylovConvergence } from '@/components/post-viz/2026-04-22-cfd-linear-solvers-krylov/KrylovConvergence'
 
-In 1952 Lanczos, Hestenes, and Stiefel walked into the same meeting with the same algorithm, written apart. Symmetric positive-definite (SPD) matrices, finished in $N$ iterations. The name that stuck is conjugate gradient (CG). Seventy years later the pressure equation in a CFD code still hunts for its answer in that subspace.
+When solving a linear system iteratively, the stopping condition matters. Here we compare Jacobi and conjugate gradient (CG) on the same small symmetric positive-definite matrix. The first plot illustrates iteration histories.
 
 Drag grid size N from 20 to 80 and the four residual curves are drawn again from scratch. Raise the iteration cap and the order in which they hit the floor changes.
 
@@ -42,11 +42,11 @@ The only required operation is a matrix-vector product, so the sparsity pattern 
 | Solver | Required Matrix | Memory | Advantages | Disadvantages |
 |------|-----------|--------|------|------|
 | Jacobi | Diagonal dominance recommended | Very low | Easy to parallelize, 10 lines of implementation | Slow (spectral radius $1-O(1/N^2)$) |
-| Gauss-Seidel | Arbitrary | Very low | About twice as fast as Jacobi | Inherently sequential, disadvantageous for GPU |
+| Gauss-Seidel | Check convergence conditions | Low | No Krylov basis | Sequential dependencies |
 | CG | **SPD required** | 4 vectors | Optimal for SPD, lightweight with 3-term recurrence | Cannot handle non-symmetric matrices |
-| BiCGSTAB | Arbitrary | 7 vectors | Non-symmetric OK, transpose not required | Fluctuating convergence, risk of breakdown |
+| BiCGSTAB | Allows nonsymmetric matrices | Several vectors | No transpose required | Convergence not guaranteed |
 
-The pressure Poisson problem $-\nabla^2 p = f$ is SPD, so CG fits. Momentum with advection is nonsymmetric, so the choice moves to BiCGSTAB or GMRES. OpenFOAM's `PCG`/`PBiCGStab` and SU2's `BCGSTAB` are that split, written into the option names.
+The symmetric positive-definite property holds for this particular matrix and boundary conditions; it is not a universal property of every pressure matrix.
 
 ## Convergence Speed with Python
 
@@ -98,49 +98,29 @@ def cg_sweep(A, b, tol=1e-10, max_iter=2000):
     return x, history
 
 A, b = build_poisson_1d(n=60)
-_, hist_j  = jacobi_sweep(A, b)
-_, hist_cg = cg_sweep(A, b)
-print(f"Jacobi: {len(hist_j):4d} iterations, final {hist_j[-1]:.2e}")
-print(f"CG:     {len(hist_cg):4d} iterations, final {hist_cg[-1]:.2e}")
+x_j, hist_j = jacobi_sweep(A, b)
+x_cg, hist_cg = cg_sweep(A, b)
+print(f"Jacobi updates: {len(hist_j)}, relative residual: {hist_j[-1]:.2e}")
+print(f"CG updates: {len(hist_cg)-1}, recursive residual: {hist_cg[-1]:.2e}")
+print(f"CG recomputed residual: {np.linalg.norm(b-A@x_cg)/np.linalg.norm(b):.2e}")
 ```
-
-The run prints this.
 
 ```text
-Jacobi: 2000 iterations, final 2.11e-02
-CG:       60 iterations, final 1.87e-13
+Jacobi updates: 2000, relative residual: 6.39e-02
+CG updates: 30, recursive residual: 0.00e+00
+CG recomputed residual: 0.00e+00
 ```
 
-Raise the log-condition slider and the four curves stall in a different place inside one iteration budget. The iteration cap decides where the plot is cut.
+## Measured results and limitations
+
+On 2026-12-09 the article’s code was rerun. Jacobi ended at a relative residual of 6.39e-2 after 2000 updates, above the target 1e-10. CG stopped after 30 updates, excluding the initial residual entry. The previous values of 60 iterations and 1.87e-13 did not match this code.
+
+A printed zero is the floating-point result for this particular input, not a guarantee of zero error for other matrices. Check the recomputed residual in the final line. The condition-number plot below uses an illustrative decay model, not a run of the matrix above.
 
 <KrylovConvergence />
 
-At the default $\kappa=10^3$ and about 80 iterations, Jacobi (red) is nearly horizontal and CG (cyan) is steeper. Push $\kappa$ toward $10^6$ and Jacobi still has no floor at 200 iterations. The printed $N=60$ case is one point on that picture: Jacobi at 2.11e-2 after 2000 sweeps, CG at 1.87e-13 after 60.
+## References
 
-Turn the printed residual into a per-step factor. From 1 down to 2.11e-2 in 2000 sweeps is a contraction of 0.998 per sweep, the 2000th root of 0.0211. That is the scale of the spectral radius $1-O(1/N^2)$ in the table. At $N=60$, $1/N^2$ is 1/3600, about 0.00028, and 0.998 is that term with a small constant in front.
+[SciPy: cg](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.cg.html)
 
-Keep the factor and $10^{-10}$ costs about 12,000 iterations. From 2.11e-2, about 10,000 sweeps are still missing. Double $N$ and $1/N^2$ falls by four, so the same residual costs four times as many iterations.
-
-CG's 60 iterations equal $N$, so the ceiling of at most $N$ steps is used up. 1.87e-13 is about $1.1	imes 10^{11}$ times smaller than 2.11e-2. Double precision adds about $10^{-16}$ to 1, and two or three digits wore off. A million cells at 8 bytes is 8 MB a vector: 32 MB for four CG vectors, 56 MB for seven BiCGSTAB vectors. Storage is cheap beside the matrix. The tail is not.
-
-## Bare iterations, preconditioner off
-
-Those curves are bare iterations. Turn a preconditioner on and one tick on the horizontal axis means something else. A vertical spike in BiCGSTAB is breakdown: an inner product in a denominator has stuck at zero. More iterations do not walk that back. Change the preconditioner, or move to GMRES. A restart period $m$ near 30 is the usual compromise between memory and that spike.
-
-## Practical Solver Selection Guide
-
-Pressure Poisson, and heat transfer that is only diffusion: CG with ILU(0). If symmetry is intact, another name just stores more vectors.
-
-Nonsymmetric momentum starts on BiCGSTAB. When the residual wobbles, switch to GMRES($m$). Here $m$ is the restart period.
-
-Gauss-Seidel is sequential, so it goes limp on a GPU. The pattern of the last decade is a Jacobi smoother plus algebraic multigrid (AMG).
-
-SU2 also carries LU-SGS (Lower-Upper Symmetric Gauss-Seidel), a stationary iteration beside Krylov. Tied to implicit time stepping on compressible flow, its memory footprint stays smaller. It is not as sturdy as Krylov.
-
-The preconditioner moves the iteration count more than the solver name does. PCG plus AMG is often 100 times faster than bare CG. That factor is whether the ten-thousand-sweep tail gets cut.
-
-## Calling 2.11e-2 a converged residual
-
-Hand the next time step a Poisson residual that is still 2.11e-2 after 2000 sweeps, and that pressure error walks into the next nonlinear iteration. While the matrix stays SPD, the slot belongs to CG. Once advection tips the matrix nonsymmetric, CG is no longer eligible and the handoff is BiCGSTAB. Picking the name first and measuring the condition number later is the failure.
-
-The open question is whether to stack another ten thousand iterations. A [V-cycle that clears the error on a coarse grid](/en/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/) may cut this $1-O(1/N^2)$ tail, or it may call Jacobi again as the fine-grid smoother. This residual does not answer that.
+[FDM, FEM and FVM](/en/posts/fdm-fem-fvm/)

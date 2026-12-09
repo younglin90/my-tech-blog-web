@@ -1,9 +1,9 @@
 ---
-title: "Elegir un Solver Lineal para CFD: Comparación de la Velocidad de Convergencia desde Jacobi hasta BiCGSTAB"
+title: "Jacobi y CG: comparar iteraciones y residuo real"
 date: 2026-04-22
-updated: 2026-10-19
-description: "En un Poisson de 60 incógnitas, Jacobi sigue en 2.11e-2 tras 2000 pasadas, mientras CG llega a 1.87e-13 en exactamente 60 pasos."
-takeaway: "CG termina en N pasos solo mientras la matriz sigue siendo SPD. Si la advección rompe la simetría, el nombre del solver cambia."
+updated: 2026-12-09
+description: "Comprueba el residuo relativo y la condición de parada en un sistema de 60 incógnitas."
+takeaway: "El número de iteraciones no demuestra la convergencia."
 tags: ["Algorithms", "Linear-Solver", "Krylov", "Numerical-Analysis"]
 draft: false
 series: "numerical-methods"
@@ -11,7 +11,7 @@ series: "numerical-methods"
 
 import { KrylovConvergence } from '@/components/post-viz/2026-04-22-cfd-linear-solvers-krylov/KrylovConvergence'
 
-En 1952, Lanczos, Hestenes y Stiefel llegaron al mismo congreso con el mismo algoritmo, escrito por separado. Matrices simétricas definidas positivas (SPD), terminadas en $N$ iteraciones. El nombre que quedó fue gradiente conjugado (CG). Setenta años después, la ecuación de presión de un código CFD sigue buscando la respuesta en ese subespacio.
+Al resolver un sistema lineal iterativamente importa la condición de parada. Comparamos Jacobi y gradiente conjugado (CG) con la misma matriz pequeña simétrica definida positiva. La primera gráfica ilustra los historiales de iteración.
 
 Al mover el tamaño de malla N de 20 a 80, las cuatro curvas de residuo se dibujan de nuevo. Al subir el tope de iteraciones, cambia el orden en que tocan el suelo.
 
@@ -42,11 +42,11 @@ La única operación necesaria es un producto matriz-vector, así que el patrón
 | Solver | Requisito de Matriz | Memoria | Ventajas | Desventajas |
 |------|-----------|--------|------|------|
 | Jacobi | Diagonal dominante recomendada | Muy baja | Fácil de paralelizar, 10 líneas de código | Lento (radio espectral $1-O(1/N^2)$) |
-| Gauss-Seidel | Cualquiera | Muy baja | Aproximadamente el doble de rápido que Jacobi | Intrínsecamente secuencial, desventajoso en GPU |
+| Gauss-Seidel | Comprobar condiciones de convergencia | Baja | Sin base Krylov | Dependencias secuenciales |
 | CG | **Obligatorio SPD** | 4 vectores | Óptimo para SPD, ligero con recurrencia de 3 términos | No apto para asimétricas |
-| BiCGSTAB | Cualquiera | 7 vectores | Funciona con asimétricas, no requiere transposición | Convergencia errática, riesgo de "break-down" |
+| BiCGSTAB | Admite matrices no simétricas | Varios vectores | Sin transposición | Convergencia no garantizada |
 
-El Poisson de presión $-\nabla^2 p = f$ es SPD, así que encaja CG. La cantidad de movimiento con advección es no simétrica, así que la elección pasa a BiCGSTAB o GMRES. `PCG`/`PBiCGStab` de OpenFOAM y `BCGSTAB` de SU2 son ese reparto, escrito en el nombre de la opción.
+La propiedad simétrica definida positiva corresponde a esta matriz y sus condiciones de contorno; no es universal para todas las matrices de presión.
 
 ## Velocidad de convergencia vista con Python
 
@@ -97,51 +97,30 @@ def cg_sweep(A, b, tol=1e-10, max_iter=2000):
         rr = rr_new
     return x, history
 
-# Construir problema de Poisson 1D con n=60
 A, b = build_poisson_1d(n=60)
-_, hist_j  = jacobi_sweep(A, b)
-_, hist_cg = cg_sweep(A, b)
-print(f"Jacobi: {len(hist_j):4d} iteraciones, residuo final {hist_j[-1]:.2e}")
-print(f"CG:     {len(hist_cg):4d} iteraciones, residuo final {hist_cg[-1]:.2e}")
+x_j, hist_j = jacobi_sweep(A, b)
+x_cg, hist_cg = cg_sweep(A, b)
+print(f"Jacobi updates: {len(hist_j)}, relative residual: {hist_j[-1]:.2e}")
+print(f"CG updates: {len(hist_cg)-1}, recursive residual: {hist_cg[-1]:.2e}")
+print(f"CG recomputed residual: {np.linalg.norm(b-A@x_cg)/np.linalg.norm(b):.2e}")
 ```
-
-La corrida imprime esto.
 
 ```text
-Jacobi: 2000 iteraciones, residuo final 2.11e-02
-CG:       60 iteraciones, residuo final 1.87e-13
+Jacobi updates: 2000, relative residual: 6.39e-02
+CG updates: 30, recursive residual: 0.00e+00
+CG recomputed residual: 0.00e+00
 ```
 
-Al subir el control del logaritmo del número de condición, las cuatro curvas se detienen en otro sitio dentro del mismo presupuesto de iteraciones. El tope de iteraciones decide dónde se corta el gráfico.
+## Resultados medidos y límites
+
+El 2026-12-09 se volvió a ejecutar el código. Jacobi terminó con residuo relativo 6.39e-2 tras 2000 actualizaciones, por encima del objetivo 1e-10. CG se detuvo tras 30 actualizaciones, sin contar el residuo inicial. Los valores anteriores de 60 iteraciones y 1.87e-13 no coincidían con el código.
+
+El cero impreso es el resultado de coma flotante para esta entrada, no una garantía de error nulo en otras matrices. Comprueba el residuo recalculado en la última línea. La gráfica de condición de abajo usa un modelo ilustrativo de decaimiento, no la ejecución de esa matriz.
 
 <KrylovConvergence />
 
-Con el valor base $\kappa=10^3$ y unas 80 iteraciones, Jacobi (rojo) queda casi horizontal y CG (cian) baja más empinado. Al empujar $\kappa$ hacia $10^6$, Jacobi sigue sin suelo aunque se le den 200 iteraciones. El caso impreso con $N=60$ es un punto de esa figura: Jacobi en 2.11e-2 tras 2000 pasadas, CG en 1.87e-13 tras 60.
+## Referencias
 
-El residuo impreso se lee como un factor por paso. De 1 a 2.11e-2 en 2000 pasadas sale una contracción de 0.998 por pasada, la raíz 2000 de 0.0211. Es la escala del radio espectral $1-O(1/N^2)$ de la tabla. Con $N=60$, $1/N^2$ vale 1/3600, cerca de 0.00028, y 0.998 es ese término con una constante pequeña delante.
+[SciPy: cg](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.cg.html)
 
-Si el factor se mantiene, $10^{-10}$ cuesta unas 12.000 iteraciones. Desde 2.11e-2 faltan unas 10.000 pasadas. Al duplicar $N$, $1/N^2$ cae a la cuarta parte y el mismo residuo cuesta cuatro veces más iteraciones.
-
-Las 60 iteraciones de CG igualan a $N$: el techo de como máximo $N$ pasos se gasta. 1.87e-13 es unas $1.1	imes 10^{11}$ veces menor que 2.11e-2. En doble precisión se suma a 1 del orden de $10^{-16}$, y se gastaron dos o tres dígitos. Un millón de celdas a 8 bytes son 8 MB por vector: 32 MB en los cuatro de CG y 56 MB en los siete de BiCGSTAB. Guardar el residuo es barato. La cola de iteraciones no.
-
-## La curva con el precondicionador apagado
-
-Esas curvas son iteraciones desnudas, sin precondicionador. Al encenderlo, una marca del eje horizontal significa otra cosa. Un pico vertical de BiCGSTAB es un break-down: un producto interno del denominador se pegó a cero. Sumar iteraciones no deshace eso. Se cambia el precondicionador, o se pasa a GMRES. Un periodo de reinicio $m$ cerca de 30 es el compromiso habitual entre memoria y ese salto.
-
-## Guía de selección de solvers en la práctica
-
-Poisson de presión, y transferencia de calor que es solo difusión: CG con ILU(0). Si la simetría sigue intacta, otro nombre solo guarda más vectores.
-
-La cantidad de movimiento no simétrica arranca en BiCGSTAB. Cuando el residuo oscila, se cambia a GMRES($m$). Aquí $m$ es el periodo de reinicio.
-
-Gauss-Seidel es secuencial, así que en una GPU se queda sin fuerza. El patrón de la última década es un suavizador de Jacobi más multigrid algebraico (AMG).
-
-SU2 también lleva LU-SGS (Lower-Upper Symmetric Gauss-Seidel), una iteración estacionaria al lado de Krylov. Atado al avance temporal implícito en flujo compresible, la huella de memoria queda más chica. No es tan firme como Krylov.
-
-El precondicionador mueve el número de iteraciones más que el nombre del solver. PCG con AMG suele ser 100 veces más rápido que CG solo. Ese factor es si se corta o no la cola de diez mil pasadas.
-
-## Tomar 2.11e-2 por un residual ya convergido
-
-Entregar al paso de tiempo siguiente un residual de Poisson que sigue en 2.11e-2 tras 2000 pasadas mete ese error de presión en la iteración no lineal que viene. Mientras la matriz siga siendo SPD, el lugar es de CG. En cuanto la advección la vuelve no simétrica, CG deja de ser elegible y el relevo es BiCGSTAB. Elegir el nombre primero y medir el número de condición después es el fallo.
-
-La pregunta que queda es si hace falta apilar otras diez mil iteraciones. Un [ciclo V que barre el error en una malla gruesa](/es/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/) puede cortar esta cola $1-O(1/N^2)$, o puede volver a llamar a Jacobi como suavizador de la malla fina. Este residual no lo decide.
+[FDM, FEM y FVM](/es/posts/fdm-fem-fvm/)

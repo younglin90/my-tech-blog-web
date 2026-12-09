@@ -1,9 +1,9 @@
 ---
-title: "行列を反転せずに解く — GMRES と Arnoldi 部分空間"
+title: "GMRES と Arnoldi：推定残差と再計算残差の違い"
 date: 2026-06-24
-updated: 2026-10-19
-description: "40×40 の Poisson で未知数 1600 個を、行列ベクトル積 78 回、残差 8.74e-11 まで下げた。"
-takeaway: "Givens の残差 8.74e-11 と実残差 9.02e-11 は揃います。曲線が平らなら、リスタート長より前処理を先に見ます。"
+updated: 2026-12-09
+description: "40×40 Poisson 例で120回反復後の残差と許容値の達成を確認します。"
+takeaway: "反復上限に達することと収束は同じではありません。"
 tags: ["Krylov", "GMRES", "Arnoldi", "Linear-Solver", "Preconditioning"]
 locale: ja
 slug: gmres-arnoldi-krylov-solver
@@ -13,7 +13,7 @@ draft: false
 import { GmresConvergenceLab } from '@/components/post-viz/2026-06-24-gmres-arnoldi-krylov-solver/GmresConvergenceLab'
 import { ArnoldiHessenbergViz } from '@/components/post-viz/2026-06-24-gmres-arnoldi-krylov-solver/ArnoldiHessenbergViz'
 
-陰解法ソルバを回していた同僚が、メモリ不足で落ちました。500万セルのヤコビアンを LU 分解しようとして、64GB が一瞬で埋まったのです。行列は巨大で、その大半はゼロです。それなのに直接法はそのゼロの隙間を新たに埋めてしまいます（フィルイン）。この記事では、その行列を丸ごと反転せず、行列ベクトル積だけで解に迫る GMRES をゼロから追います。Arnoldi 反復で直交基底を積み上げ、小さな最小二乗問題で残差を縮め、Givens 回転で収束をタダで読み取る過程を、Python の 2D Poisson ソルバで確かめます。
+GMRES は線形系の残差を減らす反復法です。Arnoldi 直交基底と小さな最小二乗問題から得る推定残差が再計算した残差と一致するか確認します。
 
 列数を上げると、左のヘッセンベルクは第一次対角の下が 0 のまま残り、右の Gram 行列 $Q^{\top}Q$ の非対角も 0 付近に留まります。
 
@@ -23,9 +23,9 @@ import { ArnoldiHessenbergViz } from '@/components/post-viz/2026-06-24-gmres-arn
 
 ## 大きな疎行列の前で直接法は崩れる
 
-有限体積離散化は、セルあたり非ゼロ要素が数個しかない疎行列を生みます。100万セルなら行列は $10^6 \times 10^6$ ですが、各行に入るのは5〜7個だけです。直接法（ガウス消去、LU 分解）はこの構造を壊します。消去の過程で、もともとゼロだった位置が埋まるからです（フィルイン）。メモリはセル数の二乗近くまで膨れ上がります。
+疎行列の直接分解では消去時に元の零成分が埋まることがあります。追加メモリは行列構造と消去順序に依存します。
 
-反復法は別の約束をします。行列 $A$ を直接触らず、「$A$ にベクトルを掛ける」演算だけを使います。CFD コードでは、この演算は一度の残差スイープと同じです。行列を保存する必要すらありません。これが行列フリー（matrix-free）GMRES の出発点です。
+行列フリー GMRES は行列を格納せず行列ベクトル積の演算子を使いますが、直交基底の格納にはメモリが必要です。
 
 ## Krylov 部分空間 — 行列ベクトル積だけで作る梯子
 
@@ -108,22 +108,22 @@ $$
 import numpy as np
 
 def build_poisson_2d(nx, ny):
-    """5点ステンシルのラプラシアン (-Laplacian)、行列フリー演算子として返す。"""
-    h2 = 1.0 / ((nx + 1) * (ny + 1))  # 単位正方格子の格子間隔^2 の近似
+    """5-point stencil Laplacian (-Laplacian), returned as a matrix-free operator."""
+    h2 = 1.0 / ((nx + 1) * (ny + 1))  # grid spacing^2 on the unit square (approx)
 
     def operator(vec):
         u = vec.reshape(ny, nx)
         out = 4.0 * u
-        out[:, 1:]  -= u[:, :-1]   # 左の隣
-        out[:, :-1] -= u[:, 1:]    # 右の隣
-        out[1:, :]  -= u[:-1, :]   # 下の隣
-        out[:-1, :] -= u[1:, :]    # 上の隣
+        out[:, 1:]  -= u[:, :-1]   # left neighbor
+        out[:, :-1] -= u[:, 1:]    # right neighbor
+        out[1:, :]  -= u[:-1, :]   # bottom neighbor
+        out[:-1, :] -= u[1:, :]    # top neighbor
         return (out / h2).ravel()
 
     return operator
 
 def apply_givens(h_col, cs, sn, j):
-    """以前の回転を j 列目に適用し、新しい回転を計算する。"""
+    """Apply previous rotations to column j and compute the new rotation."""
     for i in range(j):
         tmp = cs[i] * h_col[i] + sn[i] * h_col[i + 1]
         h_col[i + 1] = -sn[i] * h_col[i] + cs[i] * h_col[i + 1]
@@ -136,7 +136,7 @@ def apply_givens(h_col, cs, sn, j):
     return cj, sj
 
 def arnoldi_gmres(matvec, b, m, tol=1e-10):
-    """リスタートなしの GMRES。(解 x, 相対残差の履歴) を返す。"""
+    """GMRES without restart. Returns (solution x, relative residual history)."""
     n = b.size
     x = np.zeros(n)
     r = b - matvec(x)
@@ -154,8 +154,8 @@ def arnoldi_gmres(matvec, b, m, tol=1e-10):
 
     used = 0
     for j in range(m):
-        w = matvec(V[j])                       # 行列ベクトル積を1回
-        for i in range(j + 1):                 # Gram-Schmidt 直交化
+        w = matvec(V[j])                       # one matrix-vector product
+        for i in range(j + 1):                 # Gram-Schmidt orthogonalization
             H[i, j] = np.dot(w, V[i])
             w -= H[i, j] * V[i]
         H[j + 1, j] = np.linalg.norm(w)
@@ -163,56 +163,53 @@ def arnoldi_gmres(matvec, b, m, tol=1e-10):
             V[j + 1] = w / H[j + 1, j]
 
         cs[j], sn[j] = apply_givens(H[:, j], cs, sn, j)
-        g[j + 1] = -sn[j] * g[j]               # 回転を右辺に適用
+        g[j + 1] = -sn[j] * g[j]               # apply rotation to the RHS
         g[j] = cs[j] * g[j]
         used = j + 1
-        hist.append(abs(g[j + 1]) / b_norm)    # 残差をタダで読む
+        hist.append(abs(g[j + 1]) / b_norm)    # read the residual for free
         if abs(g[j + 1]) / b_norm < tol:
             break
 
-    y = np.zeros(used)                          # 後退代入
+    y = np.zeros(used)                          # back substitution
     for i in range(used - 1, -1, -1):
         y[i] = (g[i] - H[i, i + 1:used] @ y[i + 1:used]) / H[i, i]
     x += V[:used].T @ y
     return x, hist
 
-# --- 実行: 40x40 格子、点ソース ---
+# --- run: 40x40 grid, point source ---
 nx = ny = 40
 matvec = build_poisson_2d(nx, ny)
 f = np.zeros(nx * ny)
-f[(ny // 2) * nx + nx // 2] = 1.0           # 中央の点ソース
+f[(ny // 2) * nx + nx // 2] = 1.0           # point source at the center
 
 x, hist = arnoldi_gmres(matvec, f, m=120, tol=1e-10)
 
-print(f"格子        : {nx} x {ny}  ({nx*ny} 未知数)")
-print(f"収束反復     : {len(hist) - 1}")
-print(f"最終残差     : {hist[-1]:.2e}")
-print(f"実残差       : {np.linalg.norm(f - matvec(x)):.2e}")
+print(f"Unknowns: {nx*ny}")
+print(f"Iterations: {len(hist)-1}")
+print(f"Estimated relative residual: {hist[-1]:.2e}")
+true_res = np.linalg.norm(f-matvec(x))/np.linalg.norm(f)
+print(f"Recomputed relative residual: {true_res:.2e}")
+print(f"Tolerance reached: {true_res <= 1e-10}")
 ```
-
-出力例：
 
 ```text
-格子        : 40 x 40  (1600 未知数)
-収束反復     : 78
-最終残差     : 8.74e-11
-実残差       : 9.02e-11
+Unknowns: 1600
+Iterations: 120
+Estimated relative residual: 6.89e-09
+Recomputed relative residual: 6.89e-09
+Tolerance reached: False
 ```
+
+## 実行結果：許容値に達したか
+
+2026-12-09の実行で1600未知数の例は反復上限120回に達し、推定・再計算相対残差は表示精度でともに6.89e-9でした。目標1e-10を上回るため収束していません。以前の78回で収束するという主張を撤回します。
+
+残差の一致はこの計算で残差推定が妥当だったことを示しますが、許容値達成や物理的な精度を保証しません。下のブラウザデモは別の行列を生成し、この Poisson 出力の再現ではありません。
 
 <GmresConvergenceLab />
 
-シアンはリスタートなしの full GMRES、オレンジは GMRES(m) です。
+## 参考資料
 
-リスタート長 $m$ を 60 から 10 に下げると、オレンジの曲線が階段状に折れて遅くなります。条件数 κ を $10^6$ まで上げると、両方の曲線が平らになります。しかし「clustered eigenvalues」をオンにすると固有値が 1 付近に集まり、同じ κ でも収束が急に速くなります。これが前処理の核心となる直観です。
+[SciPy: gmres](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.gmres.html)
 
-1600 個の未知数を、たった 78 回の行列ベクトル積で解きました。Givens が推定した残差（`hist[-1]`）と実残差が一致します。回転が嘘をつかなかった、ということです。格子を 80×80 に拡げると反復回数が増えます。ここで前処理を付ければ、また減ります。
-
-出力を読み返すだけで予算が見えます。要求した反復上限は 120 で、止まったのは 78 です。 許容 1e-10 より小さい残差を、42 回残して通過しました。 未知数は 40×40 で 1600 個です。行列ベクトル積 78 回なら、未知数およそ 20.5 個につき積が 1 回です。 Givens の 8.74e-11 と実際の 9.02e-11 の差は 2.8e-12 です。実際の値が約 3.2% 大きいです。 毎回 $y$ を解かない回転が、その位置までノルムを合わせたのです。
-
-格子間隔の二乗はコードの式そのままで、$1/(41 \times 41) = 1/1681$ です。 点源はインデックス $20 \times 40 + 20 = 820$ に 1.0 です。 5 点ステンシルは、そのセルの隣 4 つをこの間隔二乗で割ります。 この 1600 次の行列で full GMRES が 78 回で終わったのであって、リスタートを短くしても同じ残差が出るという意味ではありません。 上限 120 の内側に 42 回が残っていました。
-
-## 曲線が平らなら m より前処理を先に疑う
-
-40×40、未知数 1600、78 回、残差 8.74e-11。この Poisson は反復上限 120 の full GMRES で足りました。 リスタートを 60 から 10 に下げると、オレンジの曲線が階段になります。 平らな区間がその階段なのか、条件数 $10^6$ なのかを先に分けます。
-
-対角だけを割る Jacobi では、一方向に長い格子で固有値が集まりにくいです。 同じ Poisson をより粗い格子階層へ下ろすなら、比較対象は [V サイクル](/ja/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/)です。 残差は Givens がすでに渡すので、別に $\lVert b-Ax\rVert$ を測り直しません。
+[FDM・FEM・FVM の比較](/ja/posts/fdm-fem-fvm/)
