@@ -24,7 +24,6 @@
 
 import { readFileSync, statSync, readdirSync } from 'node:fs'
 import { execSync } from 'node:child_process'
-import { glob } from 'node:fs/promises'  // node 22+ 지원, 미지원 시 폴백 아래 readdir 사용
 import { join, basename } from 'node:path'
 
 const args = process.argv.slice(2)
