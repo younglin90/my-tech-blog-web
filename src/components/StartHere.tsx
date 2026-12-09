@@ -1,5 +1,3 @@
-'use client'
-
 import Link from 'next/link'
 import { ArrowUpRight } from 'lucide-react'
 import { t, type Locale } from '@/lib/i18n'
@@ -10,8 +8,8 @@ const PATHS = [
     href: '/posts/fdm-fem-fvm',
   },
   {
-    key: 'compressible',
-    href: '/posts/riemann-solvers',
+    key: 'residual',
+    href: '/posts/2026-04-22-cfd-linear-solvers-krylov',
   },
   {
     key: 'openfoam',

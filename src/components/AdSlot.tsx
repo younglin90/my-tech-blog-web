@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { localePathPrefix, t } from '@/lib/i18n'
-import { ADSENSE } from '@/lib/monetization'
+import { ADSENSE, hasArticleAd } from '@/lib/monetization'
 
 declare global {
   interface Window {
@@ -15,14 +15,13 @@ declare global {
  * AdSense 디스플레이 단위 하나.
  *
  * 환경변수가 없으면 null을 반환하므로 미설정 상태에서는 DOM에 아무것도 남지 않는다.
- * 정적 export(out/)에서도 동작한다 — 로더 <script>는 layout.tsx의 <head>에 있고,
- * 여기서는 마운트 시 adsbygoogle 큐에 한 번만 push한다.
+ * 등록 메타 태그와 실제 광고 송출은 별개다. 심사와 동의 관리가 준비되기 전에는 렌더링하지 않는다.
  */
 export function AdSlot({ slot }: { slot?: string }) {
   const pathname = usePathname() ?? '/'
   const { locale } = localePathPrefix(pathname)
   const unit = slot ?? ADSENSE.articleSlot
-  const enabled = Boolean(ADSENSE.client) && Boolean(unit)
+  const enabled = hasArticleAd && Boolean(ADSENSE.client) && Boolean(unit)
   const pushed = useRef(false)
 
   useEffect(() => {

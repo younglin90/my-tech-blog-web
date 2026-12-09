@@ -161,3 +161,41 @@ test('consolidated reference pages link to their retained resource and no longer
     }
   }
 })
+
+test('ownership is separate from ad serving and ads.txt remains a public static asset', () => {
+  const monetization = read('src/lib/monetization.ts')
+  assert.match(monetization, /export const hasArticleAd = false/)
+  assert.match(monetization, /export const hasAutoAds = false/)
+  assert.match(read('src/components/AdSlot.tsx'), /hasArticleAd && Boolean/)
+  assert.match(read('public/_headers'), /^\/ads\.txt\n\s+Content-Type: text\/plain/m)
+  const routes = JSON.parse(read('public/_routes.json'))
+  assert.ok(!routes.include.some(route => route === '/ads.txt' || route === '/*'))
+})
+
+test('tag filters do not compete with substantive reader resources in search indexing', () => {
+  assert.match(read('src/app/[locale]/tags/[tag]/page.tsx'), /robots: \{ index: false, follow: true \}/)
+  assert.doesNotMatch(read('src/app/sitemap.ts'), /for \(const tag of tags\)/)
+  assert.match(read('src/app/sitemap.ts'), /url: u\('\/tags'\)/)
+})
+
+if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
+  test('reader-visible editorial and correction links, privacy and ownership are present in every locale', () => {
+    for (const locale of locales) {
+      const home = read(`out/${locale}/index.html`)
+      const about = read(`out/${locale}/about/index.html`)
+      const privacy = read(`out/${locale}/privacy/index.html`)
+      const archive = read(`out/${locale}/posts/index.html`)
+      assert.ok(home.includes(`href="/${locale}/about/#contact"`), locale)
+      assert.ok(home.includes(`href="/${locale}/privacy/"`), locale)
+      assert.ok(home.includes(`href="/${locale}/posts/"`), locale)
+      assert.ok(about.includes('id="reading-and-corrections"'), locale)
+      assert.ok(about.includes('id="contact"'), locale)
+      assert.ok(about.includes('10.6108/KSPE.2017.21.5.071'), locale)
+      assert.ok(privacy.includes('Cloudflare D1'), locale)
+      assert.ok(archive.includes('id="articles"'), locale)
+      assert.doesNotMatch(home, /adsbygoogle\.js/)
+      const sitemap = read(`out/sitemap/${locale}.xml`)
+      assert.doesNotMatch(sitemap, /<loc>https:\/\/[^<]+\/tags\/[^<]+<\/loc>/)
+    }
+  })
+}

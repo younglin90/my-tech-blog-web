@@ -1,8 +1,6 @@
 import { notFound } from 'next/navigation'
 import { PostList } from '@/components/PostList'
 import { ContinueReading } from '@/components/ContinueReading'
-import { TopPosts } from '@/components/TopPosts'
-import { RecentComments } from '@/components/RecentComments'
 import { StartHere } from '@/components/StartHere'
 import { FeaturedCfd } from '@/components/FeaturedCfd'
 import { LOCALES, isLocale, t, hreflangAlternates, type Locale } from '@/lib/i18n'
@@ -95,11 +93,6 @@ export default async function Home({ params }: HomeProps) {
 
       <FeaturedCfd locale={loc} />
       <StartHere locale={loc} />
-
-      <div className="mb-12 grid gap-4 sm:grid-cols-2">
-        <TopPosts locale={loc} heading={t(loc, 'home.popular')} hint={t(loc, 'home.popularHint')} limit={5} days={7} />
-        <RecentComments locale={loc} />
-      </div>
 
       <ContinueReading
         posts={posts.map((p) => ({

@@ -1,11 +1,9 @@
-import { allPosts } from 'contentlayer/generated'
+import { postsForLocale } from '@/lib/tags'
 import { compareDesc, parseISO, format } from 'date-fns'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { ReadingStats } from '@/components/ReadingStats'
 import curation from '@/components/featured-cfd.json'
-import { TopPosts } from '@/components/TopPosts'
 import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
 import { jsonLdHtml, slash, PERSON_ID, WEBSITE_ID } from '@/lib/jsonld'
@@ -63,38 +61,10 @@ export default async function AboutPage({ params }: AboutProps) {
     mainEntity: { '@id': PERSON_ID },
   }
 
-  // ko 베이스로 통계 (모든 locale 동일 통계 노출)
-  const published = allPosts
-    .filter((p) => !p.draft && p.locale === 'ko')
+  // Prefer the current language for reader-visible recent articles.
+  const published = postsForLocale(loc)
     .sort((a, b) => compareDesc(parseISO(a.date), parseISO(b.date)))
-  const totalWords = published.reduce((sum, p) => sum + (p.wordCount ?? 0), 0)
-  const allTagSet = new Set(published.flatMap((p) => p.tags ?? []))
-  const totalReadMinutes = published.reduce((sum, p) => {
-    const mins = parseInt(p.readingTime ?? '0', 10)
-    return sum + (isNaN(mins) ? 0 : mins)
-  }, 0)
-  const recentPosts = published.slice(0, 3)
-  const lastPostDate = published[0] ? format(parseISO(published[0].date), 'MMM d') : '—'
-
-  const now = new Date()
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1)
-    return { key: format(d, 'yyyy-MM'), label: format(d, 'MMM'), count: 0 }
-  })
-  published.forEach((p) => {
-    const key = format(parseISO(p.date), 'yyyy-MM')
-    const m = months.find((m) => m.key === key)
-    if (m) m.count++
-  })
-  const maxMonthCount = Math.max(...months.map((m) => m.count), 1)
-
-  const stats = [
-    { label: t(loc, 'about.stats.posts'), value: published.length.toString() },
-    { label: t(loc, 'about.stats.words'), value: totalWords.toLocaleString() },
-    { label: t(loc, 'about.stats.tags'), value: allTagSet.size.toString() },
-    { label: t(loc, 'about.stats.readTime'), value: `${Math.round(totalReadMinutes / 60)}h` },
-    { label: t(loc, 'about.stats.lastPost'), value: lastPostDate },
-  ]
+  const recentPosts = published.filter(p => !p.editorialOnly && !p.noindex).slice(0, 3)
 
   return (
     <div className="max-w-none">
@@ -109,6 +79,15 @@ export default async function AboutPage({ params }: AboutProps) {
         {t(loc, 'about.intro')}
       </p>
 
+      <section aria-labelledby="author-background" className="mb-10">
+        <h2 id="author-background" className="display mb-2 text-xl font-semibold">{t(loc, 'about.authorBackground.title')}</h2>
+        <p className="mb-3 text-sm leading-relaxed" style={{ color: 'var(--text-muted)' }}>{t(loc, 'about.authorBackground.body')}</p>
+        <ul className="space-y-2 text-sm">
+          <li><a href="https://doi.org/10.6108/KSPE.2017.21.5.071" target="_blank" rel="noopener noreferrer" className="underline">{t(loc, 'about.authorBackground.paper')}</a></li>
+          <li><a href="https://github.com/younglin90" target="_blank" rel="noopener noreferrer" className="underline">GitHub · younglin90</a></li>
+        </ul>
+      </section>
+
       <section id="editorial-practice" aria-labelledby="editorial-practice-title" className="mb-10">
         <h2 id="editorial-practice-title" className="display mb-2 text-xl font-semibold" style={{ color: 'var(--text)' }}>
           {curation.locales[loc].editor}
@@ -121,49 +100,16 @@ export default async function AboutPage({ params }: AboutProps) {
         </p>
       </section>
 
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
-        {stats.map(({ label, value }) => (
-          <div
-            key={label}
-            className="rounded-lg p-4 text-center"
-            style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
-          >
-            <div className="text-2xl font-bold tabular-nums" style={{ fontFamily: 'var(--font-display)', color: 'var(--accent)' }}>
-              {value}
-            </div>
-            <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>{label}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="mb-10 rounded-lg p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-        <p className="mb-3 text-[10px] font-semibold uppercase tracking-widest" style={{ color: 'var(--text-faint)' }}>
-          {t(loc, 'about.activity')}
-        </p>
-        <div className="flex items-end gap-1 h-16">
-          {months.map(({ key, label, count }) => (
-            <div key={key} className="flex flex-1 flex-col items-center gap-1" title={t(loc, 'about.monthPosts', { month: label, count: String(count) })}>
-              <div
-                className="w-full rounded-sm transition-all duration-300"
-                style={{
-                  height: count === 0 ? '2px' : `${Math.max(8, (count / maxMonthCount) * 40)}px`,
-                  background: count === 0 ? 'var(--border)' : 'var(--accent)',
-                  opacity: count === 0 ? 0.3 : 0.6 + (count / maxMonthCount) * 0.4,
-                }}
-              />
-              <span className="text-[8px] tabular-nums" style={{ color: 'var(--text-faint)' }}>
-                {label}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <ReadingStats posts={published.map((p) => ({ id: p.slug, readingTime: p.readingTime }))} />
-
-      <div className="mb-10">
-        <TopPosts locale={loc} heading={t(loc, 'about.topPosts')} />
-      </div>
+      <section id="reading-and-corrections" aria-labelledby="reading-and-corrections-title" className="mb-10 rounded-lg border p-5" style={{ borderColor: 'var(--border)' }}>
+        <h2 id="reading-and-corrections-title" className="display mb-3 text-xl font-semibold">{t(loc, 'about.readerValue.title')}</h2>
+        <p className="mb-3 text-sm leading-relaxed" style={{ color: 'var(--text-muted)' }}>{t(loc, 'about.readerValue.scope')}</p>
+        <p className="mb-3 text-sm leading-relaxed" style={{ color: 'var(--text-muted)' }}>{t(loc, 'about.readerValue.corrections')}</p>
+        <ul className="space-y-2 text-sm">
+          <li><Link href={`/${loc}/posts/`} className="underline">{t(loc, 'archive.title')}</Link></li>
+          <li><a href="https://github.com/younglin90/my-tech-blog-web" target="_blank" rel="noopener noreferrer" className="underline">{t(loc, 'about.readerValue.source')}</a></li>
+          <li><Link href={`/${loc}/privacy/`} className="underline">{t(loc, 'footer.privacy')}</Link></li>
+        </ul>
+      </section>
 
       <section className="mb-10">
         <h2
@@ -221,7 +167,7 @@ export default async function AboutPage({ params }: AboutProps) {
             >
               {t(loc, 'about.recentPosts')}
             </h2>
-            <Link href={`/${loc}`} className="link-hover-text-accent text-xs">
+            <Link href={`/${loc}/posts/`} className="link-hover-text-accent text-xs">
               {t(loc, 'about.allPosts')} →
             </Link>
           </div>
@@ -240,7 +186,7 @@ export default async function AboutPage({ params }: AboutProps) {
         </section>
       )}
 
-      <section>
+      <section id="contact">
         <h2
           className="mb-4 text-xl font-semibold"
           style={{ fontFamily: 'var(--font-display)', color: 'var(--text)' }}

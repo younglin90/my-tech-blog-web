@@ -7,7 +7,7 @@ import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } fro
 import { SITE_URL } from '@/lib/site'
 import { ogFallbackImages } from '@/lib/og'
 import { jsonLdHtml, WEBSITE_ID } from '@/lib/jsonld'
-import { postsForLocale, isTagIndexable } from '@/lib/tags'
+import { postsForLocale } from '@/lib/tags'
 
 interface TagPageProps {
   params: Promise<{ locale: string; tag: string }>
@@ -30,9 +30,8 @@ export async function generateMetadata({ params }: TagPageProps): Promise<Metada
   return {
     title: { absolute: `${title} | ${SITE_NAMES[loc]}` },
     description,
-    // 포스트 1개짜리 태그 페이지는 자체 본문이 없는 얇은 페이지다. 링크는 살리고 색인만 막는다.
-    // 임계값은 src/lib/tags.ts 한 곳에서만 정의되며 sitemap.ts도 같은 값을 쓴다.
-    robots: isTagIndexable(loc, decoded) ? undefined : { index: false, follow: true },
+    // A tag is a navigation filter, not a separate editorial resource.
+    robots: { index: false, follow: true },
     alternates: {
       canonical: url,
       languages: hreflangAlternates(`/tags/${tag}`),

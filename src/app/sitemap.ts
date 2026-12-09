@@ -3,7 +3,6 @@ import type { MetadataRoute } from 'next'
 import { SITE_URL } from '@/lib/site'
 import { visibleCalculators } from '@/lib/calculators'
 import { listAllSeries } from '@/lib/series'
-import { TAG_INDEX_MIN } from '@/lib/tags'
 import type { Locale } from '@/lib/i18n'
 
 export const dynamic = 'force-static'
@@ -32,12 +31,6 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
   }
   const posts = Array.from(bySlug.values())
   const slugs = posts.map((p) => p.slug)
-  // 태그별 문서 빈도. 포스트 1개짜리 태그는 본문이 없는 얇은 페이지라 색인 대상에서 뺀다
-  // (394개 중 306개가 여기 해당). tags/[tag]/page.tsx의 noindex 임계값과 반드시 같아야 한다.
-  const tagDf = new Map<string, number>()
-  for (const tg of posts.flatMap((p) => p.tags ?? [])) tagDf.set(tg, (tagDf.get(tg) ?? 0) + 1)
-  const tags = Array.from(tagDf.keys()).filter((tg) => (tagDf.get(tg) ?? 0) >= TAG_INDEX_MIN)
-
   // next.config.ts의 trailingSlash: true 때문에 각 페이지가 스스로 선언하는 canonical은
   // 항상 슬래시로 끝난다. sitemap의 <loc>도 바이트 단위로 같아야 하므로 여기서 맞춘다.
   const u = (path: string) => `${SITE_URL}/${locale}${path}/`
@@ -155,18 +148,6 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
     })
   }
 
-  // 태그 페이지의 lastmod = 그 태그가 붙은 가장 최근 글의 날짜.
-  // 오늘 글에 붙은 태그만 날짜가 올라가므로 Google이 다시 볼 페이지를 정확히 좁혀준다.
-  for (const tag of tags) {
-    const tagPath = `/tags/${encodeURIComponent(tag)}`
-    entries.push({
-      url: u(tagPath),
-      lastModified: newest(posts.filter((p) => (p.tags ?? []).includes(tag))),
-      changeFrequency: 'weekly',
-      priority: 0.5,
-      alternates: { languages: alternateLanguages(tagPath) },
-    })
-  }
-
+  // Individual tag filters are navigation only; their public pages and links remain intact.
   return entries
 }
