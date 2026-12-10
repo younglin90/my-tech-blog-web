@@ -146,6 +146,16 @@ if (REDIRECT_OUT) {
       lines.push(`/${loc}/tags/${encodeURIComponent(from)}  /${loc}/tags/${encodeURIComponent(to)}  301`)
     }
   }
+  const retiredContent = JSON.parse(readFileSync('src/lib/retired-content.json', 'utf8'))
+  for (const section of ['posts', 'tools']) {
+    for (const [from, to] of Object.entries(retiredContent[section])) {
+      for (const loc of LOCALES) {
+        for (const suffix of ['', '/']) {
+          lines.push(`/${loc}/${section}/${from}${suffix}  /${loc}/${section}/${to}/  301`)
+        }
+      }
+    }
+  }
   lines.push('')
   writeFileSync(REDIRECT_OUT, lines.join('\n'), 'utf-8')
   console.log(`wrote ${REDIRECT_OUT} (${retired.size * LOCALES.length} redirects)`)

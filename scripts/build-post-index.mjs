@@ -114,13 +114,14 @@ items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
 // rag-index.json 4개 파일이 매번 더티해져서, 커밋할 게 없는데 작업 트리가 더러워진다.
 // 콘텐츠에서 유도하면 같은 입력 → 같은 출력(재현 가능한 빌드)이 되고,
 // 푸터가 보여주려던 freshness 신호도 그대로 유지된다.
-const newestDate = items.reduce((acc, it) => (it.date > acc ? it.date : acc), '')
+const publishedItems = items.filter(item => !item.draft)
+const newestDate = publishedItems.reduce((acc, it) => (it.date > acc ? it.date : acc), '')
 const out = {
   meta: {
     generatedAt: newestDate ? new Date(`${newestDate}T00:00:00Z`).toISOString() : '',
-    count: items.length,
+    count: publishedItems.length,
   },
-  items,
+  items: publishedItems,
 }
 
 mkdirSync(join(process.cwd(), 'src/lib'), { recursive: true })
@@ -128,4 +129,4 @@ mkdirSync(join(process.cwd(), 'public'), { recursive: true })
 writeFileSync(OUT_LIB, JSON.stringify(out, null, 2))
 writeFileSync(OUT_PUBLIC, JSON.stringify(out, null, 2))
 
-console.log(`✅ post index: ${items.length} items -> src/lib/post-index.json, public/post-index.json`)
+console.log(`✅ post index: ${publishedItems.length} published items -> src/lib/post-index.json, public/post-index.json`)

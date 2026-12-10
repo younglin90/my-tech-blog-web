@@ -31,7 +31,7 @@ function listMdx(dir) {
   return readdirSync(dir).filter((n) => n.endsWith('.mdx')).map((n) => join(dir, n))
 }
 
-const items = []  // { component, type: 'pre-built'|'custom', postSlug, postTitle, postUrl, file? }
+let items = []  // { component, type: 'pre-built'|'custom', postSlug, postTitle, postUrl, file? }
 
 for (const file of listMdx(POSTS_DIR)) {
   const content = readFileSync(file, 'utf-8')
@@ -78,6 +78,24 @@ for (const file of listMdx(POSTS_DIR)) {
 
 // Gallery only exposes visualizations actually used by published articles.
 // A withdrawn or unused component is not an independently published demo.
+
+// A gallery card renders a component with default props, so repeated shared
+// components provide identical cards. Custom exports with the same name but
+// distinct files cannot safely use the current component-name registry: omit
+// these ambiguous cards until their identities can be resolved. Articles keep
+// their original imports and visualizations.
+const pathsByName = new Map()
+for (const item of items) {
+  const path = item.type === 'pre-built' ? PRE_BUILT_IMPORTS[item.component] : item.file
+  if (!pathsByName.has(item.component)) pathsByName.set(item.component, new Set())
+  pathsByName.get(item.component).add(path)
+}
+const gallerySeen = new Set()
+items = items.filter(item => {
+  if (pathsByName.get(item.component).size !== 1 || gallerySeen.has(item.component)) return false
+  gallerySeen.add(item.component)
+  return true
+})
 
 writeFileSync(OUT, JSON.stringify(items, null, 2))
 console.log(`✅ viz manifest 생성: ${items.length}개 항목 → ${OUT}`)

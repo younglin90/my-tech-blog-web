@@ -16,7 +16,7 @@ interface Props {
 }
 
 export async function generateStaticParams() {
-  return LOCALES.flatMap((locale) => CALCULATORS.map((c) => ({ locale, slug: c.slug })))
+  return LOCALES.flatMap((locale) => CALCULATORS.filter(c => !c.aliasOf).map((c) => ({ locale, slug: c.slug })))
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {

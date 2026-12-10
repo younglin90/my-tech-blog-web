@@ -6,6 +6,8 @@ const root = new URL('../', import.meta.url)
 const read = path => readFileSync(new URL(path, root), 'utf8')
 const curation = JSON.parse(read('src/components/featured-cfd.json'))
 const locales = ['ko', 'en', 'ja', 'zh', 'es']
+const retiredContent = JSON.parse(read('src/lib/retired-content.json'))
+const retiredPosts = new Set([...Object.keys(retiredContent.posts), ...retiredContent.retiredWithoutReplacement])
 
 test('curated CFD cases are published and paired with evidence in every locale', () => {
   assert.deepEqual(Object.keys(curation.locales).sort(), [...locales].sort())
@@ -92,7 +94,8 @@ test('editorial remediation keeps the original public topic inventory and locale
       assert.ok(existsSync(new URL(file, root)), file)
       const mdx = read(file)
       const front = mdx.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? ''
-      if (row.published) assert.doesNotMatch(front, /^draft:\s*true\s*$/m, file)
+      if (retiredPosts.has(row.slug)) assert.match(front, /^draft:\s*true\s*$/m, file)
+      else if (row.published) assert.doesNotMatch(front, /^draft:\s*true\s*$/m, file)
       states.push(/^editorialOnly:\s*true\s*$/m.test(front))
     }
     assert.ok(states.every(value => value === states[0]), `editorial scope differs across locales: ${row.slug}`)
@@ -101,6 +104,7 @@ test('editorial remediation keeps the original public topic inventory and locale
 
 test('visualization gallery exposes only registered references in published non-editorial articles', () => {
   const manifest = JSON.parse(read('src/lib/viz-manifest.json'))
+  assert.equal(new Set(manifest.map(item => item.component)).size, manifest.length)
   for (const item of manifest) {
     assert.ok(item.postSlug, `unpublished gallery entry: ${item.component}`)
     const mdx = read(`src/content/posts/ko/${item.postSlug}.mdx`)
@@ -135,6 +139,10 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
       assert.ok(page.includes(translations['archive.conceptNotes']), locale)
       for (const post of baseline) {
         if (!post.published) continue
+        if (retiredPosts.has(post.slug)) {
+          assert.ok(!page.includes(`href="/${locale}/posts/${post.slug}/"`), post.slug)
+          continue
+        }
         assert.ok(page.includes(`href="/${locale}/posts/${post.slug}/"`), post.slug)
       }
     }
@@ -153,6 +161,7 @@ test('consolidated reference pages link to their retained resource and no longer
   for (const locale of locales) {
     for (const [reference, retained] of pairs) {
       const old = read(`src/content/posts/${locale}/${reference}.mdx`)
+      assert.match(old, /^draft: true$/m)
       assert.match(old, /^noindex: true$/m)
       assert.match(old, /^editorialOnly: true$/m)
       assert.ok(old.includes(`/${locale}/posts/${retained}/`))
@@ -244,5 +253,42 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     }
     assert.ok(existsSync(new URL('out/verification/convergence_lab.py', root)))
     assert.ok(existsSync(new URL('out/verification/convergence_results.csv', root)))
+  })
+}
+
+test('only audited retired pages are withdrawn and redirects retain the matching resources', () => {
+  const redirects = read('public/_redirects')
+  for (const locale of locales) {
+    for (const [old, target] of Object.entries(retiredContent.posts)) {
+      assert.match(read(`src/content/posts/${locale}/${old}.mdx`), /^draft: true$/m)
+      assert.doesNotMatch(read(`src/content/posts/${locale}/${target}.mdx`), /^draft: true$/m)
+      assert.ok(redirects.includes(`/${locale}/posts/${old}/  /${locale}/posts/${target}/  301`))
+    }
+    for (const [old, target] of Object.entries(retiredContent.tools)) {
+      assert.ok(redirects.includes(`/${locale}/tools/${old}/  /${locale}/tools/${target}/  301`))
+    }
+    for (const old of retiredContent.retiredWithoutReplacement) {
+      assert.match(read(`src/content/posts/${locale}/${old}.mdx`), /^draft: true$/m)
+    }
+  }
+  assert.match(read('src/app/[locale]/tools/[slug]/page.tsx'), /CALCULATORS.filter\(c => !c.aliasOf\)/)
+  assert.match(read('src/app/[locale]/tools/[slug]/opengraph-image.tsx'), /CALCULATORS.filter\(c => !c.aliasOf\)/)
+})
+
+if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
+  test('retired posts and tool aliases are absent from static output and sitemap', () => {
+    for (const locale of locales) {
+      const sitemap = read(`out/sitemap/${locale}.xml`)
+      const index = JSON.parse(read('out/post-index.json'))
+      for (const slug of retiredPosts) {
+        assert.ok(!existsSync(new URL(`out/${locale}/posts/${slug}/index.html`, root)), slug)
+        assert.ok(!sitemap.includes(`/posts/${slug}/</loc>`), slug)
+        assert.ok(!index.items.some(post => post.slug === slug), slug)
+      }
+      for (const slug of Object.keys(retiredContent.tools)) {
+        assert.ok(!existsSync(new URL(`out/${locale}/tools/${slug}/index.html`, root)), slug)
+        assert.ok(!sitemap.includes(`/tools/${slug}/</loc>`), slug)
+      }
+    }
   })
 }
