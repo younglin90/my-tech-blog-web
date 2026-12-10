@@ -192,7 +192,6 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "RankineCoreHeadProbe": lazyViz(() => import("@/components/post-viz/2026-09-03-bernoulli-constant-across-streamlines/RankineCoreHeadProbe").then((m) => ({ default: m.RankineCoreHeadProbe }))),
   "RankineVortexExplorer": lazyViz(() => import("@/components/post-viz/2026-04-28-rankine-vortex-helmholtz/RankineVortexExplorer").then((m) => ({ default: m.RankineVortexExplorer }))),
   "RayAngleStationaryPhase": lazyViz(() => import("@/components/post-viz/2026-09-24-kelvin-wake-angle-depth-froude/RayAngleStationaryPhase").then((m) => ({ default: m.RayAngleStationaryPhase }))),
-  "RayleighBenardCells": lazyViz(() => import("@/components/post-viz/2026-06-04-natural-convection-rayleigh-benard/RayleighBenardCells").then((m) => ({ default: m.RayleighBenardCells }))),
   "RefineCycleLadder": lazyViz(() => import("@/components/post-viz/2026-09-25-lbm-amr-recursive-time-cycle/RefineCycleLadder").then((m) => ({ default: m.RefineCycleLadder }))),
   "RefinementGateStrainInflator": lazyViz(() => import("@/components/post-viz/2026-09-02-lbm-amr-nonequilibrium-rescale/RefinementGateStrainInflator").then((m) => ({ default: m.RefinementGateStrainInflator }))),
   "RelativeVelocityBlowupLab": lazyViz(() => import("@/components/post-viz/2026-09-27-all-mach-twophase-enthalpy-stiffness/RelativeVelocityBlowupLab").then((m) => ({ default: m.RelativeVelocityBlowupLab }))),

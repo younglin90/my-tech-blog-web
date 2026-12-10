@@ -9,7 +9,7 @@ export const size = OG_SIZE
 export const contentType = OG_CONTENT_TYPE
 
 export function generateStaticParams() {
-  return LOCALES.flatMap((locale) => CALCULATORS.map((c) => ({ locale, slug: c.slug })))
+  return LOCALES.flatMap((locale) => CALCULATORS.filter(c => !c.aliasOf).map((c) => ({ locale, slug: c.slug })))
 }
 
 export default async function Image({ params }: { params: Promise<{ locale: string; slug: string }> }) {
