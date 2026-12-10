@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import type { Locale } from '@/lib/i18n'
 import curation from './featured-cfd.json'
+import verification from '@/app/[locale]/verification/copy.json'
 
 export function FeaturedCfd({ locale }: { locale: Locale }) {
   const copy = curation.locales[locale]
@@ -29,6 +30,12 @@ export function FeaturedCfd({ locale }: { locale: Locale }) {
           )
         })}
       </ul>
+      <Link href={`/${locale}/verification/`} prefetch={false}
+        className="mt-4 block rounded-xl border p-4 hover:[border-color:var(--accent)]"
+        style={{ borderColor: 'var(--border-soft)' }}>
+        <h3 className="font-semibold" style={{ color: 'var(--text)' }}>{verification[locale].title}</h3>
+        <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>{verification[locale].summary}</p>
+      </Link>
       <Link href={`/${locale}/about/#editorial-practice`} prefetch={false}
         className="mt-4 inline-block text-sm underline underline-offset-4" style={{ color: 'var(--accent)' }}>
         {copy.about}

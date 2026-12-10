@@ -105,6 +105,12 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
     alternates: { languages: alternateLanguages('/tools') },
   })
 
+  entries.push({
+    url: u('/verification'),
+    lastModified: new Date('2026-12-10'),
+    alternates: { languages: alternateLanguages('/verification') },
+  })
+
   // 각 계산기 도구 (9개) — 빌드 시 정적 생성됨
   for (const tool of visibleCalculators()) {
     const toolPath = `/tools/${tool.slug}`

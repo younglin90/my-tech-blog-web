@@ -1,3 +1,4 @@
+import verification from '@/app/[locale]/verification/copy.json'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { format, parseISO, compareDesc } from 'date-fns'
@@ -115,6 +116,11 @@ export default async function ArchivePage({ params }: ArchiveProps) {
           {t(loc, 'archive.subtitle', { count: String(total) })}
         </p>
       </div>
+
+      <Link href={`/${loc}/verification/`} prefetch={false} className="mb-6 block rounded-lg border p-4" style={{ borderColor: 'var(--border-soft)' }}>
+        <span className="font-semibold underline">{verification[loc].title}</span>
+        <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>{verification[loc].summary}</p>
+      </Link>
 
       <p className="mb-6 text-sm" style={{ color: 'var(--text-muted)' }}>
         {t(loc, 'archive.evidenceScope')}

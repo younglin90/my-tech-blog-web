@@ -199,3 +199,50 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     }
   })
 }
+
+test('verification lab publishes one executed dataset, localized explanations, and downloadable source', () => {
+  const copy = JSON.parse(read('src/app/[locale]/verification/copy.json'))
+  const results = JSON.parse(read('src/app/[locale]/verification/results.json'))
+  const csv = read('public/verification/convergence_results.csv').trim().split('\n')
+  assert.equal(csv.length, 9)
+  assert.equal(results.length, 8)
+  assert.equal(csv[0], 'case,intervals,h,absolute_error,observed_order')
+  assert.deepEqual(csv.slice(1).map(line => line.split(',')), results.map(r => [r.case, r.intervals, r.h, r.absolute_error, r.observed_order]))
+  for (const caseName of ['second_derivative_rms', 'trapezoid_absolute']) {
+    const rows = results.filter(r => r.case === caseName)
+    assert.deepEqual(rows.map(r => +r.intervals), [16, 32, 64, 128])
+    assert.equal(rows[0].observed_order, '')
+    for (let i = 1; i < rows.length; i++) {
+      assert.ok(+rows[i].absolute_error < +rows[i-1].absolute_error)
+      const expected = Math.log2(+rows[i-1].absolute_error / +rows[i].absolute_error)
+      assert.ok(Math.abs(expected - +rows[i].observed_order) < 2e-6)
+      assert.ok(Math.abs(+rows[i].observed_order - 2) < 0.03)
+    }
+  }
+  for (const locale of locales) {
+    assert.ok(copy[locale].summary && copy[locale].scope && copy[locale].exerciseBody)
+    assert.equal(copy[locale].relatedLinks.length, 3)
+  }
+  assert.match(read('src/app/[locale]/verification/page.tsx'), /href="\/verification\/convergence_lab.py" download/)
+  assert.match(read('src/app/sitemap.ts'), /url: u\('\/verification'\)/)
+  assert.match(read('src/components/FeaturedCfd.tsx'), /\/verification\//)
+  assert.match(read('src/app/[locale]/posts/page.tsx'), /\/verification\//)
+  assert.ok(existsSync(new URL('public/verification/convergence_lab.py', root)))
+})
+
+if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
+  test('verification lab is statically reachable and cross-linked in every locale', () => {
+    for (const locale of locales) {
+      const page = read(`out/${locale}/verification/index.html`)
+      const sitemap = read(`out/sitemap/${locale}.xml`)
+      const home = read(`out/${locale}/index.html`)
+      assert.ok(page.includes('href="/verification/convergence_lab.py"'), locale)
+      assert.ok(page.includes('href="/verification/convergence_results.csv"'), locale)
+      assert.ok(page.includes('2.005615'), locale)
+      assert.ok(home.includes(`href="/${locale}/verification/"`), locale)
+      assert.ok(sitemap.includes(`<loc>https://cfdblog.cc/${locale}/verification/</loc>`), locale)
+    }
+    assert.ok(existsSync(new URL('out/verification/convergence_lab.py', root)))
+    assert.ok(existsSync(new URL('out/verification/convergence_results.csv', root)))
+  })
+}
