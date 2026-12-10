@@ -1,0 +1,170 @@
+---
+title: "Eigenvalue Ratio of Low-Mach Preconditioning: Weiss–Smith Matrix, Cutoff ε, and Pseudo-Time Iterations"
+date: 2026-12-11
+description: "Using the 1D Euler Jacobian, we compute how the Weiss–Smith eigenvalue ratio κ and the cutoff ε change pseudo-time iteration counts, from M = 0.5 down to 0.001."
+tags: ["Preconditioning", "Low-Mach", "Compressible", "Numerical-Analysis"]
+locale: en
+slug: 2026-12-11-weiss-smith-preconditioner-condition-number-cutoff
+takeaway: "One number, the eigenvalue ratio κ, tells you what preconditioning buys. Below M = 0.1 it locks at 2.62; at M = 0.5 it gets worse, and once ε exceeds the local Mach number the benefit disappears."
+draft: false
+---
+import { PreconditionedWaveFrontLab } from '@/components/post-viz/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/PreconditionedWaveFrontLab'
+import { PseudoTimeIterationRace } from '@/components/post-viz/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/PseudoTimeIterationRace'
+
+We switched on low-Mach preconditioning for a Mach 0.5 flow. The pseudo-time iteration count went up, from 465 to 600. Run the same test at M = 0.01 and the count drops from 16,537 to 402. This post explains both results with one number: the eigenvalue ratio $\kappa$ of the preconditioned Jacobian. By the end you can decide, with numbers, when to turn preconditioning on and where to put the cutoff $\varepsilon$.
+
+The starting point is a 2019 note by the author. It lists only names of preconditioner families: Weiss & Smith, Choi & Merkle, Turkel, Lee & van Leer, Jorgenson & Pletcher, and Ha & Park (2016). Next to Choi & Merkle it says "specialized for ideal gas." Here I picked one of them, the ideal-gas Weiss–Smith form, and computed it directly. Every number in the tables below comes from running the Python code in this post. None is copied from a paper.
+
+## The problem: sound and flow compete on the same grid
+
+The 1D Euler equations have three characteristic speeds (speeds at which information travels): the flow speed $u$ and two acoustic waves $u \pm c$. In explicit pseudo-time marching (iterating in a fictitious time to reach a steady state), the fastest wave sets the step $\Delta\tau$. The slowest wave sets how long it takes for error to leave the grid.
+
+At M = 0.01 sound travels about 100 times faster than the flow. The fast acoustic wave forces a tiny $\Delta\tau$. The slow convective wave then has to cross the domain in those tiny steps. So the iteration count grows roughly with the ratio of the two speeds.
+
+Try it in the simulation below. Three wave fronts leave a single point, and you can compare them across Mach numbers with preconditioning on or off.
+
+<PreconditionedWaveFrontLab />
+
+Turn preconditioning off and push M down to 0.001. The green dot (the convective wave) barely moves. Turn it on and the three fronts spread over similar distances. The bar at the bottom shows how far the slowest wave has gone when the fastest one reaches the edge.
+
+## The cause: the eigenvalue ratio κ sets the iteration count
+
+The metric that predicts iteration count is the ratio of eigenvalue magnitudes.
+
+$$\kappa = \frac{\max_k |\lambda_k|}{\min_k |\lambda_k|}$$
+
+Here $\lambda_k$ are the characteristic speeds of the pseudo-time system. Without preconditioning $\lambda = u, u \pm c$, so $\kappa = (1+M)/M$. That is 101 at M = 0.01 and 1001 at M = 0.001.
+
+With $N$ cells and a fixed CFL number (the fraction of a cell a wave crosses per step), the step count scales roughly like $N\kappa/\mathrm{CFL}$. The slowest wave must cross $N$ cells, while the fastest wave sets each step. For a steady calculation that does not need time accuracy, changing the matrix in front of the time derivative leaves the solution unchanged. Preconditioning exploits exactly that. How to split pseudo-time and physical-time terms is covered in [Physical time and iteration time](/en/posts/2026-10-30-dual-time-steady-preconditioner-inner-iterations/).
+
+## The fix: the Weiss–Smith matrix changes one entry, ρ_p
+
+Write the conservation law in primitive variables $Q = (p, u, T)$. The matrix in front of the time derivative is $\partial W/\partial Q$, where $W = (\rho, \rho u, \rho E)$ are the conserved variables. Its first column contains $\rho_p = \partial\rho/\partial p$. The Weiss–Smith form replaces that single $\rho_p$ with $\theta$.
+
+$$\theta = \frac{1}{U_r^2} - \frac{\rho_T}{\rho c_p}$$
+
+$U_r$ is the reference velocity, $\rho_T = \partial\rho/\partial T$, and $c_p$ is the specific heat at constant pressure. With $U_r = c$ an ideal gas gives $\theta = \rho_p$, recovering the original system. Lowering $U_r$ to the flow speed pulls the acoustic speed down to the flow speed. For an ideal gas the eigenvalues are
+
+$$\lambda = u,\quad u' \pm c',\qquad u' = u(1-\alpha),\quad c' = \sqrt{\alpha^2 u^2 + U_r^2},\quad \alpha = \tfrac{1}{2}\left(1 - U_r^2/c^2\right)$$
+
+When $U_r = |u| \ll c$, $\alpha \to 1/2$ and $\lambda \to u,\ u(1\pm\sqrt{5})/2$. Then $\kappa = (3+\sqrt{5})/2 \approx 2.618$, independent of Mach number. Real codes clip it from both sides, for example $U_r = \min(c, \max(|u|, \varepsilon c))$. The cutoff $\varepsilon$ keeps $\theta$ from blowing up at a stagnation point ($u = 0$).
+
+## Code: build the Jacobian numerically, then push the characteristic waves out
+
+The code checks two things. First, it confirms that the eigenvalues of a central-difference Jacobian match the analytic formula above. Second, it uses those eigenvalues to push three characteristic waves out with first-order upwinding. It counts iterations until the maximum error drops below $10^{-6}$. The setup is 100 cells, CFL 0.9, and a half-sine initial error.
+
+```python
+import numpy as np
+
+R, gam = 287.0, 1.4
+cp = gam * R / (gam - 1.0)
+
+def cons_flux(q):
+    # q = (p, u, T) -> conserved variables W, flux F
+    p, u, T = q
+    rho = p / (R * T)
+    E = cp * T - p / rho + 0.5 * u * u
+    W = np.array([rho, rho * u, rho * E])
+    F = np.array([rho * u, rho * u * u + p, rho * u * (E + p / rho)])
+    return W, F
+
+def jacobians(q, h=1e-6):
+    # dW/dQ, dF/dQ by central differences
+    G = np.zeros((3, 3)); A = np.zeros((3, 3))
+    for j in range(3):
+        dq = np.zeros(3); dq[j] = h * max(abs(q[j]), 1.0)
+        Wp, Fp = cons_flux(q + dq); Wm, Fm = cons_flux(q - dq)
+        G[:, j] = (Wp - Wm) / (2 * dq[j]); A[:, j] = (Fp - Fm) / (2 * dq[j])
+    return G, A
+
+def ws_analytic(M, eps):
+    # analytic ideal-gas Weiss-Smith eigenvalues u, u'±c' (scaled by c)
+    Ur = min(1.0, max(M, eps))
+    a = 0.5 * (1.0 - Ur**2)
+    up = M * (1.0 - a); cp_ = np.sqrt(a * a * M * M + Ur**2)
+    s = np.sort(np.abs([M, up + cp_, up - cp_]))
+    return s[-1] / s[0]
+
+def ws_speeds(M, eps, precond=True):
+    T = 300.0; p = 1.0e5
+    c = np.sqrt(gam * R * T); u = M * c
+    q = np.array([p, u, T])
+    G, A = jacobians(q)
+    if precond:
+        Ur = min(c, max(abs(u), eps * c))
+        rho = p / (R * T); rhoT = -rho / T
+        theta = 1.0 / Ur**2 - rhoT / (rho * cp)   # Weiss-Smith replacement coefficient
+        dth = theta - G[0, 0]                     # swap only rho_p in the dW/dp column
+        H = cp * T + 0.5 * u * u
+        G = G.copy()
+        G[:, 0] += dth * np.array([1.0, u, H])
+    lam = np.linalg.eigvals(np.linalg.solve(G, A)).real
+    return np.sort(np.abs(lam)) / c
+
+def pseudo_iters(speeds, N=100, cfl=0.9, tol=1e-6):
+    # pseudo-time iterations to push each characteristic wave out with 1st-order upwind
+    dx = 1.0 / N; dtau = cfl * dx / speeds.max()
+    e = np.tile(np.sin(np.pi * (np.arange(N) + 0.5) / N), (3, 1))
+    nu = (speeds * dtau / dx)[:, None]
+    it = 0
+    while np.abs(e).max() > tol and it < 10**6:
+        e[:, 1:] -= nu * (e[:, 1:] - e[:, :-1]); e[:, 0] -= nu[:, 0] * e[:, 0]
+        it += 1
+    return it
+
+print(" M        kappa(no PC)  kappa(WS)  analytic  iters(no PC)  iters(WS)")
+for M in [0.5, 0.1, 0.01, 0.001]:
+    s0 = ws_speeds(M, 1e-5, False); s1 = ws_speeds(M, 1e-5, True)
+    print(f"{M:<8g} {s0.max()/s0.min():12.1f} {s1.max()/s1.min():10.2f} {ws_analytic(M, 1e-5):9.2f} "
+          f"{pseudo_iters(s0):13d} {pseudo_iters(s1):10d}")
+
+print("\ncutoff eps at M=1e-3:  kappa(WS)  iters(WS)")
+for eps in [1e-4, 1e-3, 1e-2, 1e-1]:
+    s1 = ws_speeds(1e-3, eps, True)
+    print(f"  eps={eps:<7g} {s1.max()/s1.min():12.2f} {pseudo_iters(s1):10d}")
+```
+
+```text
+ M        kappa(no PC)  kappa(WS)  analytic  iters(no PC)  iters(WS)
+0.5               3.0       3.82      3.82           465        600
+0.1              11.0       2.65      2.65          1778        408
+0.01            101.0       2.62      2.62         16537        402
+0.001          1001.0       2.62      2.62        164118        402
+
+cutoff eps at M=1e-3:  kappa(WS)  iters(WS)
+  eps=0.0001          2.62        402
+  eps=0.001           2.62        402
+  eps=0.01           10.51       1698
+  eps=0.1           100.51      16456
+```
+
+Now run the same code in your browser. The left panel has no preconditioning; the right panel uses Weiss–Smith. Both start from the same initial error at the same time.
+
+<PseudoTimeIterationRace />
+
+With the defaults (M = 0.01, ε = 1e-5, N = 100, CFL 0.9) you get 16537 and 402, matching the output block. Raise ε to 1e-2 and the right-hand count climbs to 1698. Halve N and both counts drop by roughly half.
+
+## Reading the table: 2.62, 3.82, and ε/M
+
+**2.62.** At M = 0.1 and below, the Weiss–Smith $\kappa$ locks at 2.62. The numerical Jacobian and the analytic formula agree to two decimals. The iteration count stalls near 402. Without preconditioning it grows like $1/M$, reaching 164,118.
+
+**3.82.** At M = 0.5 the preconditioned case is worse. With $U_r = u = 0.5c$ we get $\alpha = 0.375$. Then $u' - c' \approx -0.22c$, slower than the original $u - c = -0.5c$. Preconditioning is a device for slowing down sound waves. If sound and flow already move at similar speeds, there is nothing to gain. In this calculation the two $\kappa$ curves cross at M ≈ 0.42. Above that, a switching rule that moves $U_r$ toward $c$ is needed.
+
+**ε/M.** At M = 0.001, raising ε makes $U_r = \varepsilon c$ larger than $|u|$. $\kappa$ then grows roughly like $\varepsilon/M$. With ε = 0.1 it is 100.5, almost the same as no preconditioning. Preconditioning works only where ε is smaller than the local Mach number.
+
+## Where to put the cutoff ε
+
+ε is constrained from two sides. Too large, and preconditioning switches off in slow regions, as the table shows. Too small, and $\theta \sim 1/(\varepsilon c)^2$ grows near stagnation points. That worsens the conditioning of $\Gamma$ and amplifies round-off. This 1D experiment does not measure the second risk. What it does support is setting ε about an order of magnitude below the smallest meaningful Mach number in the solution.
+
+Viscous regions add one more bound. At low cell Reynolds number the diffusion speed $\nu/\Delta x$ exceeds the convective speed. In that case $U_r$ must not go below it. This post does not compute that lower bound. The author's note probably flags Choi & Merkle separately because they treat viscous and real-gas effects differently. This post does not compute that difference.
+
+## What this 1D experiment does not tell you
+
+- The eigenvalue ratio predicts iteration counts for explicit schemes. Implicit methods and multigrid show different damping rates. The implicit block side is covered in [Block preconditioning and acoustic coupling](/en/posts/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/).
+- The characteristic waves were pushed out fully decoupled. In a real nonlinear Euler solution, boundary reflections and wave coupling change the count.
+- Preconditioning also changes numerical dissipation. The accuracy gain at low Mach appears when the Roe dissipation matrix changes along with it. This calculation looks only at convergence speed.
+- Other families such as Turkel or Lee & van Leer use different $U_r$ choices and matrix structures. These numbers do not transfer directly.
+
+## Three numbers to check before flipping the preconditioning switch
+
+First, the representative Mach number of the solution. Around 0.4 or higher, check how $U_r$ switches over to $c$. Second, the ratio of ε to the smallest Mach number in the solution. If ε is larger, κ in that region becomes ε/M. Third, the cell Reynolds number. If it is small, the viscous bound sets $U_r$. With these three numbers fixed, you can compute κ by hand and predict the iteration growth in advance.

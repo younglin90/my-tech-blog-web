@@ -1,0 +1,170 @@
+---
+title: "Razón de autovalores del precondicionamiento de bajo Mach: matriz de Weiss–Smith, corte ε e iteraciones en pseudotiempo"
+date: 2026-12-11
+description: "Con el jacobiano de Euler 1D se calcula cómo la razón de autovalores κ de Weiss–Smith y el corte ε cambian el número de iteraciones en pseudotiempo."
+tags: ["Preconditioning", "Low-Mach", "Compressible", "Numerical-Analysis"]
+locale: es
+slug: 2026-12-11-weiss-smith-preconditioner-condition-number-cutoff
+takeaway: "Un solo número, la razón de autovalores κ, indica lo que aporta el precondicionamiento. Por debajo de M = 0.1 queda fijo en 2.62; en M = 0.5 empeora, y cuando ε supera el Mach local el beneficio desaparece."
+draft: false
+---
+import { PreconditionedWaveFrontLab } from '@/components/post-viz/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/PreconditionedWaveFrontLab'
+import { PseudoTimeIterationRace } from '@/components/post-viz/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/PseudoTimeIterationRace'
+
+Se activó el precondicionamiento de bajo Mach en un flujo a Mach 0.5. Las iteraciones en pseudotiempo subieron de 465 a 600. El mismo cálculo a M = 0.01 baja de 16,537 a 402 iteraciones. Este artículo explica ambos resultados con un solo número: la razón de autovalores $\kappa$ del jacobiano precondicionado. Al terminar, es posible decidir con números cuándo activar el precondicionamiento y dónde colocar el corte $\varepsilon$.
+
+El punto de partida es una nota del autor de 2019. La nota solo enumera nombres de familias de precondicionadores: Weiss & Smith, Choi & Merkle, Turkel, Lee & van Leer, Jorgenson & Pletcher y Ha & Park (2016). Junto a Choi & Merkle aparece una línea: "especializado en gas ideal". Aquí se eligió una de ellas, la forma de Weiss–Smith para gas ideal, y se calculó directamente. Todos los números de las tablas provienen de ejecutar el código Python de este artículo. Ninguno se copió de un artículo publicado.
+
+## El problema: el sonido y el flujo compiten en la misma malla
+
+Las ecuaciones de Euler 1D tienen tres velocidades características (velocidades a las que viaja la información): la velocidad del flujo $u$ y dos ondas acústicas $u \pm c$. En el avance explícito en pseudotiempo (iterar en un tiempo ficticio para llegar al estado estacionario), la onda más rápida fija el paso $\Delta\tau$. La onda más lenta fija cuánto tarda el error en salir de la malla.
+
+A M = 0.01 el sonido viaja unas 100 veces más rápido que el flujo. La onda acústica rápida obliga a usar un $\Delta\tau$ diminuto. La onda convectiva lenta debe cruzar el dominio con esos pasos diminutos. Por eso el número de iteraciones crece aproximadamente con la razón entre ambas velocidades.
+
+La siguiente simulación permite probarlo. Tres frentes de onda parten de un mismo punto y se comparan según el número de Mach, con o sin precondicionamiento.
+
+<PreconditionedWaveFrontLab />
+
+Al desactivar el precondicionamiento y bajar M hasta 0.001, el punto verde (la onda convectiva) casi no se mueve. Con el precondicionamiento activo, los tres frentes recorren distancias parecidas. La barra inferior indica cuánto ha avanzado la onda más lenta cuando la más rápida llega al borde.
+
+## La causa: la razón de autovalores κ fija el número de iteraciones
+
+El indicador que predice el número de iteraciones es la razón entre las magnitudes de los autovalores.
+
+$$\kappa = \frac{\max_k |\lambda_k|}{\min_k |\lambda_k|}$$
+
+$\lambda_k$ son las velocidades características del sistema en pseudotiempo. Sin precondicionamiento $\lambda = u, u \pm c$, de modo que $\kappa = (1+M)/M$. Esto da 101 a M = 0.01 y 1001 a M = 0.001.
+
+Con $N$ celdas y un número CFL fijo (la fracción de celda que una onda cruza por paso), el número de pasos escala aproximadamente como $N\kappa/\mathrm{CFL}$. La onda más lenta debe cruzar $N$ celdas, mientras que la más rápida fija cada paso. En un cálculo estacionario que no necesita precisión temporal, cambiar la matriz delante de la derivada temporal no altera la solución. El precondicionamiento aprovecha justamente eso. Cómo separar los términos de pseudotiempo y de tiempo físico se explica en [Tiempo físico y tiempo de iteración](/es/posts/2026-10-30-dual-time-steady-preconditioner-inner-iterations/).
+
+## La solución: la matriz de Weiss–Smith cambia una sola entrada, ρ_p
+
+Al escribir la ley de conservación en variables primitivas $Q = (p, u, T)$, la matriz delante de la derivada temporal es $\partial W/\partial Q$, donde $W = (\rho, \rho u, \rho E)$ son las variables conservadas. Su primera columna contiene $\rho_p = \partial\rho/\partial p$. La forma de Weiss–Smith reemplaza solo ese $\rho_p$ por $\theta$.
+
+$$\theta = \frac{1}{U_r^2} - \frac{\rho_T}{\rho c_p}$$
+
+$U_r$ es la velocidad de referencia, $\rho_T = \partial\rho/\partial T$ y $c_p$ es el calor específico a presión constante. Con $U_r = c$, un gas ideal da $\theta = \rho_p$ y se recupera el sistema original. Al bajar $U_r$ al nivel de la velocidad del flujo, la velocidad acústica baja a ese mismo nivel. Para un gas ideal los autovalores son
+
+$$\lambda = u,\quad u' \pm c',\qquad u' = u(1-\alpha),\quad c' = \sqrt{\alpha^2 u^2 + U_r^2},\quad \alpha = \tfrac{1}{2}\left(1 - U_r^2/c^2\right)$$
+
+Cuando $U_r = |u| \ll c$, $\alpha \to 1/2$ y $\lambda \to u,\ u(1\pm\sqrt{5})/2$. Entonces $\kappa = (3+\sqrt{5})/2 \approx 2.618$, independiente del número de Mach. Los códigos reales la recortan por ambos lados, por ejemplo $U_r = \min(c, \max(|u|, \varepsilon c))$. El corte $\varepsilon$ evita que $\theta$ diverja en un punto de estancamiento ($u = 0$).
+
+## Código: construir el jacobiano numéricamente y expulsar las ondas características
+
+El código verifica dos cosas. Primero, que los autovalores de un jacobiano por diferencias centradas coincidan con la fórmula analítica anterior. Segundo, usa esos autovalores para expulsar tres ondas características con un esquema upwind de primer orden. Cuenta las iteraciones hasta que el error máximo cae por debajo de $10^{-6}$. La configuración es de 100 celdas, CFL 0.9 y un error inicial de media onda senoidal.
+
+```python
+import numpy as np
+
+R, gam = 287.0, 1.4
+cp = gam * R / (gam - 1.0)
+
+def cons_flux(q):
+    # q = (p, u, T) -> variables conservadas W, flujo F
+    p, u, T = q
+    rho = p / (R * T)
+    E = cp * T - p / rho + 0.5 * u * u
+    W = np.array([rho, rho * u, rho * E])
+    F = np.array([rho * u, rho * u * u + p, rho * u * (E + p / rho)])
+    return W, F
+
+def jacobians(q, h=1e-6):
+    # dW/dQ, dF/dQ por diferencias centradas
+    G = np.zeros((3, 3)); A = np.zeros((3, 3))
+    for j in range(3):
+        dq = np.zeros(3); dq[j] = h * max(abs(q[j]), 1.0)
+        Wp, Fp = cons_flux(q + dq); Wm, Fm = cons_flux(q - dq)
+        G[:, j] = (Wp - Wm) / (2 * dq[j]); A[:, j] = (Fp - Fm) / (2 * dq[j])
+    return G, A
+
+def ws_analytic(M, eps):
+    # autovalores analíticos de Weiss-Smith para gas ideal u, u'±c' (escalados por c)
+    Ur = min(1.0, max(M, eps))
+    a = 0.5 * (1.0 - Ur**2)
+    up = M * (1.0 - a); cp_ = np.sqrt(a * a * M * M + Ur**2)
+    s = np.sort(np.abs([M, up + cp_, up - cp_]))
+    return s[-1] / s[0]
+
+def ws_speeds(M, eps, precond=True):
+    T = 300.0; p = 1.0e5
+    c = np.sqrt(gam * R * T); u = M * c
+    q = np.array([p, u, T])
+    G, A = jacobians(q)
+    if precond:
+        Ur = min(c, max(abs(u), eps * c))
+        rho = p / (R * T); rhoT = -rho / T
+        theta = 1.0 / Ur**2 - rhoT / (rho * cp)   # coeficiente de reemplazo de Weiss-Smith
+        dth = theta - G[0, 0]                     # reemplazar solo rho_p en la columna dW/dp
+        H = cp * T + 0.5 * u * u
+        G = G.copy()
+        G[:, 0] += dth * np.array([1.0, u, H])
+    lam = np.linalg.eigvals(np.linalg.solve(G, A)).real
+    return np.sort(np.abs(lam)) / c
+
+def pseudo_iters(speeds, N=100, cfl=0.9, tol=1e-6):
+    # iteraciones en pseudotiempo para expulsar cada onda con upwind de 1er orden
+    dx = 1.0 / N; dtau = cfl * dx / speeds.max()
+    e = np.tile(np.sin(np.pi * (np.arange(N) + 0.5) / N), (3, 1))
+    nu = (speeds * dtau / dx)[:, None]
+    it = 0
+    while np.abs(e).max() > tol and it < 10**6:
+        e[:, 1:] -= nu * (e[:, 1:] - e[:, :-1]); e[:, 0] -= nu[:, 0] * e[:, 0]
+        it += 1
+    return it
+
+print(" M        kappa(no PC)  kappa(WS)  analytic  iters(no PC)  iters(WS)")
+for M in [0.5, 0.1, 0.01, 0.001]:
+    s0 = ws_speeds(M, 1e-5, False); s1 = ws_speeds(M, 1e-5, True)
+    print(f"{M:<8g} {s0.max()/s0.min():12.1f} {s1.max()/s1.min():10.2f} {ws_analytic(M, 1e-5):9.2f} "
+          f"{pseudo_iters(s0):13d} {pseudo_iters(s1):10d}")
+
+print("\ncutoff eps at M=1e-3:  kappa(WS)  iters(WS)")
+for eps in [1e-4, 1e-3, 1e-2, 1e-1]:
+    s1 = ws_speeds(1e-3, eps, True)
+    print(f"  eps={eps:<7g} {s1.max()/s1.min():12.2f} {pseudo_iters(s1):10d}")
+```
+
+```text
+ M        kappa(no PC)  kappa(WS)  analytic  iters(no PC)  iters(WS)
+0.5               3.0       3.82      3.82           465        600
+0.1              11.0       2.65      2.65          1778        408
+0.01            101.0       2.62      2.62         16537        402
+0.001          1001.0       2.62      2.62        164118        402
+
+cutoff eps at M=1e-3:  kappa(WS)  iters(WS)
+  eps=0.0001          2.62        402
+  eps=0.001           2.62        402
+  eps=0.01           10.51       1698
+  eps=0.1           100.51      16456
+```
+
+El mismo código puede ejecutarse en el navegador. El panel izquierdo no usa precondicionamiento; el derecho usa Weiss–Smith. Ambos parten al mismo tiempo del mismo error inicial.
+
+<PseudoTimeIterationRace />
+
+Con los valores por defecto (M = 0.01, ε = 1e-5, N = 100, CFL 0.9) se obtienen 16537 y 402, igual que en el bloque de salida. Al subir ε a 1e-2, el conteo de la derecha sube a 1698. Al reducir N a la mitad, ambos conteos bajan aproximadamente a la mitad.
+
+## Lectura de la tabla: 2.62, 3.82 y ε/M
+
+**2.62.** Para M = 0.1 o menos, la $\kappa$ de Weiss–Smith queda fija en 2.62. El jacobiano numérico y la fórmula analítica coinciden hasta el segundo decimal. El número de iteraciones se estanca cerca de 402. Sin precondicionamiento crece como $1/M$ y llega a 164,118.
+
+**3.82.** A M = 0.5 el caso precondicionado es peor. Con $U_r = u = 0.5c$ resulta $\alpha = 0.375$. Entonces $u' - c' \approx -0.22c$, más lento que el $u - c = -0.5c$ original. El precondicionamiento es un mecanismo para frenar las ondas acústicas. Si el sonido y el flujo ya se mueven a velocidades parecidas, no hay nada que ganar. En este cálculo las dos curvas de $\kappa$ se cruzan en M ≈ 0.42. Por encima de ese valor hace falta una regla de transición que lleve $U_r$ hacia $c$.
+
+**ε/M.** A M = 0.001, al aumentar ε, $U_r = \varepsilon c$ supera a $|u|$. Entonces $\kappa$ crece aproximadamente como $\varepsilon/M$. Con ε = 0.1 vale 100.5, casi lo mismo que sin precondicionamiento. El precondicionamiento solo actúa donde ε es menor que el Mach local.
+
+## Dónde colocar el corte ε
+
+ε está restringido por dos lados. Si es demasiado grande, el precondicionamiento se apaga en las regiones lentas, como muestra la tabla. Si es demasiado pequeño, $\theta \sim 1/(\varepsilon c)^2$ crece cerca de los puntos de estancamiento. Eso empeora el condicionamiento de $\Gamma$ y amplifica el error de redondeo. Este experimento 1D no mide el segundo riesgo. Lo que sí respalda es fijar ε alrededor de un orden de magnitud por debajo del menor Mach relevante de la solución.
+
+Las regiones viscosas añaden otra cota. Con un número de Reynolds de celda bajo, la velocidad de difusión $\nu/\Delta x$ supera a la convectiva. En ese caso $U_r$ no debe bajar de ese valor. Este artículo no calcula esa cota inferior. Es probable que la nota del autor señale a Choi & Merkle por separado porque tratan de otra forma los efectos viscosos y de gas real. Este artículo no calcula esa diferencia.
+
+## Lo que este experimento 1D no dice
+
+- La razón de autovalores predice iteraciones para esquemas explícitos. Los métodos implícitos y el multimalla muestran otras tasas de amortiguamiento. El lado implícito por bloques se trata en [Precondicionamiento por bloques y acoplamiento acústico](/es/posts/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/).
+- Las ondas características se expulsaron totalmente desacopladas. En una solución de Euler no lineal real, las reflexiones en los bordes y el acoplamiento entre ondas cambian el conteo.
+- El precondicionamiento también modifica la disipación numérica. La mejora de precisión a bajo Mach aparece cuando se cambia a la vez la matriz de disipación de Roe. Este cálculo solo mira la velocidad de convergencia.
+- Otras familias como Turkel o Lee & van Leer usan otras elecciones de $U_r$ y otras estructuras de matriz. Estos números no se trasladan directamente.
+
+## Tres números a revisar antes de activar el precondicionamiento
+
+Primero, el Mach representativo de la solución. Alrededor de 0.4 o más, conviene revisar cómo $U_r$ pasa a $c$. Segundo, la razón entre ε y el menor Mach de la solución. Si ε es mayor, la κ de esa región pasa a ser ε/M. Tercero, el número de Reynolds de celda. Si es bajo, la cota viscosa fija $U_r$. Con estos tres números definidos, κ se calcula a mano y el aumento de iteraciones se anticipa.
