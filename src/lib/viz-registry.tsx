@@ -221,6 +221,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "StencilCacheSetRace": lazyViz(() => import("@/components/post-viz/2026-11-18-column-major-loop-order-cache-set-conflict/StencilCacheSetRace").then((m) => ({ default: m.StencilCacheSetRace }))),
   "StencilCompare": lazyViz(() => import("@/components/post-viz/fdm-fem-fvm/StencilCompare").then((m) => ({ default: m.StencilCompare }))),
   "StencilConditioningExplorer": lazyViz(() => import("@/components/post-viz/2026-07-17-least-squares-gradient-reconstruction-unstructured/StencilConditioningExplorer").then((m) => ({ default: m.StencilConditioningExplorer }))),
+  "StiffenedGasIsentropeLab": lazyViz(() => import("@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedGasIsentropeLab").then((m) => ({ default: m.StiffenedGasIsentropeLab }))),
+  "StiffenedRiemannNewtonRace": lazyViz(() => import("@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedRiemannNewtonRace").then((m) => ({ default: m.StiffenedRiemannNewtonRace }))),
   "StreamLine": lazyViz(() => import("@/components/viz/StreamLine").then((m) => ({ default: m.StreamLine }))),
   "StreamPathStreakComparison": lazyViz(() => import("@/components/post-viz/2026-05-28-streamline-pathline-streakline-material-derivative/StreamPathStreakComparison").then((m) => ({ default: m.StreamPathStreakComparison }))),
   "SubsystemEigenFanDial": lazyViz(() => import("@/components/post-viz/2026-09-27-all-mach-twophase-enthalpy-stiffness/SubsystemEigenFanDial").then((m) => ({ default: m.SubsystemEigenFanDial }))),

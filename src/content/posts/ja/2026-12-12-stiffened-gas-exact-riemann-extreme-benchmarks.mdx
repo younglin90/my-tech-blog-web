@@ -1,0 +1,187 @@
+---
+title: "Stiffened gasの厳密リーマン解：エポキシ–スピネル・空気–水衝撃波管の基準値と低マッハ数の見積もり誤り"
+date: 2026-12-12
+description: "極端な二相衝撃波管3例の接触面圧力・速度をstiffened gas厳密リーマン解で計算し、ソースノートのマッハ数見積もりの誤りを正します。"
+tags: ["Stiffened-Gas", "Riemann-Solver", "Compressible-Multiphase", "Paper-Review"]
+locale: ja
+slug: 2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks
+takeaway: "水中で1%の圧力差が生む流速は15 m/sではなく0.3 mm/sです。P∞が音速を大きくするためで、同じ厳密解がエポキシ–スピネルと空気–水衝撃波管の基準値も与えます。"
+draft: false
+---
+import { StiffenedGasIsentropeLab } from '@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedGasIsentropeLab'
+import { StiffenedRiemannNewtonRace } from '@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedRiemannNewtonRace'
+
+水に大気圧の1%の圧力差を与えると、流速はどれくらいになるでしょうか。筆者のベンチマークノートには「約15 m/s、マッハ0.01」と書かれています。実際に計算すると0.000325 m/s、マッハ2×10⁻⁷です。ほぼ5桁の差があります。本記事では、この差がどこから来るのかをstiffened gas（硬化気体。理想気体の式に定数圧力 $P_\infty$ を加えて液体・固体を模擬する状態方程式）の厳密リーマン解で示します。同じコードで、ノートにある極端な衝撃波管2例の基準値も計算します。読み終えると、圧縮性多相ソルバーの検証に使える正解値と、それを生成する40行のコードが手に入ります。
+
+## ノートに書かれていたことと確認したこと
+
+出発点は2026年4月にまとめた「極端な二相1Dベンチマーク」ノートです。ノートはSaurel–Abgrall（1999）のエポキシ–スピネル衝撃波管、Shyue（2006）の気体–水衝撃波管、水中爆発、液体中の低マッハ圧力波を候補に挙げています。ノート自体に記されているとおり、原論文の多くは有料のため、条件はアブストラクトと既存文献から再構成した値です。したがって以下の数値は**ノートに書かれた初期条件に対する厳密解**です。原論文の表や図とは照合していません。
+
+本記事で実際に行ったことは三つです。
+
+- ノートの初期条件3例について、二物質stiffened gasの厳密リーマン解を計算しました。
+- ノートの低マッハ見積もり（15 m/s）を、厳密解と線形音響の見積もりで検算しました。
+- ノートが警告する「大きな $P_\infty$ による桁落ち」をfloat32とfloat64で測定しました。
+
+理想気体の厳密リーマン解の構造は[GodunovとRiemann問題の概念](/ja/posts/2026-05-18-godunov-exact-riemann-shock-tube/)で扱いました。ここでは物質が二つあり、$P_\infty$ が付く点だけが異なります。
+
+## なぜ水は同じ圧力でもほとんど縮まないのか
+
+stiffened gasの状態方程式は次のとおりです。
+
+$$
+p = (\gamma - 1)\rho e - \gamma P_\infty, \qquad c^2 = \frac{\gamma\,(p + P_\infty)}{\rho}
+$$
+
+$\rho$ は密度、$e$ は比内部エネルギー、$\gamma$ は比熱比の位置に置かれたフィッティング定数、$c$ は音速です。水によく使われる値は $\gamma = 7.15$、$P_\infty = 3.31\times10^8$ Paです。大気圧 $10^5$ Paは $P_\infty$ の0.03%にすぎません。そのため水の音速は圧力ではなく $P_\infty$ で決まります。計算すると約1,539 m/sです。
+
+等エントロピー圧縮では $(p + P_\infty)/\rho^\gamma$ が一定です。圧力が $10^6$ Pa増えても、水では分子 $p + P_\infty$ が0.3%しか大きくなりません。密度変化はそれをさらに $\gamma$ で割った0.04%程度です。空気は同じ圧力で数倍に圧縮されます。
+
+以下のシミュレーションで実際に操作してみましょう。同じピストン圧力が空気柱と水柱を同時に押します。
+
+<StiffenedGasIsentropeLab />
+
+Δpを $10^9$ Paまで上げても水柱はあまり縮みません。右のグラフでは、緑の曲線は赤い破線 $P_\infty$ の近くでようやく寝始めます。水の $P_\infty$ を0にすると水は空気のように振る舞います。音響インピーダンス比（Z ratio）が数千倍から数十倍に下がることも確認してください。
+
+## 二物質のリーマン問題を一つの方程式に
+
+初期に左状態Lと右状態Rが接しています。時間がたつと接触面の両側に、圧力 $p^*$ と速度 $u^*$ が等しいスター領域（star region）ができます。各側には衝撃波か膨張波が一つずつ進みます。$p^*$ は次のスカラー方程式の根です。
+
+$$
+f_L(p^*) + f_R(p^*) + u_R - u_L = 0
+$$
+
+$f_K$ はK側の波を横切るときの速度変化です。理想気体の式（Toroの教科書の形）で $p$ を $p + P_\infty$ に置き換えれば、そのままstiffened gasの式になります。$P_\infty$ は側ごとに異なります。$p^* > p_K$ なら衝撃波の式、そうでなければ膨張波の式を使います。
+
+$$
+f_K^{\text{shock}} = (\bar p^* - \bar p_K)\sqrt{\frac{A_K}{\bar p^* + B_K}}, \qquad f_K^{\text{rare}} = \frac{2c_K}{\gamma_K - 1}\left[\left(\frac{\bar p^*}{\bar p_K}\right)^{\frac{\gamma_K - 1}{2\gamma_K}} - 1\right]
+$$
+
+$\bar p = p + P_{\infty,K}$、$A_K = 2/((\gamma_K+1)\rho_K)$、$B_K = \bar p_K(\gamma_K-1)/(\gamma_K+1)$ です。ニュートン反復の初期値は線形音響近似 $p^{(0)} = (Z_R p_L + Z_L p_R)/(Z_L + Z_R)$ とします。$Z = \rho c$ は音響インピーダンスです。反復中に $p + P_\infty$ が負にならないよう下限を設けます。
+
+## コード：ノートの3条件を一度に解く
+
+```python
+import numpy as np
+
+# 状態: (rho [kg/m3], u [m/s], p [Pa], gamma, Pinf [Pa])
+def sg_side_f(ps, rho, p, g, pinf):
+    """片側の波による速度増分 f_K(p*) とその導関数（Toroの式で p を p+Pinf に移動）"""
+    pb, sb = p + pinf, ps + pinf
+    c = np.sqrt(g * pb / rho)
+    if sb > pb:                                  # 衝撃波
+        A, B = 2 / ((g + 1) * rho), (g - 1) / (g + 1) * pb
+        q = np.sqrt(A / (sb + B))
+        return (sb - pb) * q, q * (1 - 0.5 * (sb - pb) / (sb + B))
+    r = sb / pb                                  # 膨張波
+    return 2 * c / (g - 1) * (r ** ((g - 1) / (2 * g)) - 1), r ** (-(g + 1) / (2 * g)) / (rho * c)
+
+def solve_star(L, R, tol=1e-12, itmax=50):
+    """ニュートン反復で接触面圧力 p* を求める。反復履歴も返す。"""
+    floor = -min(L[4], R[4]) + 1e-6 * max(L[2] + L[4], R[2] + R[4])
+    zL = L[0] * np.sqrt(L[3] * (L[2] + L[4]) / L[0])
+    zR = R[0] * np.sqrt(R[3] * (R[2] + R[4]) / R[0])
+    ps = (zR * L[2] + zL * R[2] + zL * zR * (L[1] - R[1])) / (zL + zR)  # 音響インピーダンスによる推定
+    ps = max(ps, floor)
+    hist = []
+    for k in range(1, itmax + 1):
+        fL, dL = sg_side_f(ps, L[0], L[2], L[3], L[4])
+        fR, dR = sg_side_f(ps, R[0], R[2], R[3], R[4])
+        new = max(ps - (fL + fR + R[1] - L[1]) / (dL + dR), floor)
+        change = abs(new - ps) / abs(0.5 * (new + ps))
+        ps = new
+        hist.append(change)
+        if change < tol:
+            break
+    fL, _ = sg_side_f(ps, L[0], L[2], L[3], L[4])
+    fR, _ = sg_side_f(ps, R[0], R[2], R[3], R[4])
+    return ps, 0.5 * (L[1] + R[1]) + 0.5 * (fR - fL), hist
+
+def star_density(ps, rho, p, g, pinf):
+    pb, sb, m = p + pinf, ps + pinf, (g - 1) / (g + 1)
+    if sb > pb:
+        return rho * (sb / pb + m) / (m * sb / pb + 1)
+    return rho * (sb / pb) ** (1 / g)
+
+cases = {
+    "epoxy-spinel": ((1840, 0, 2.5e9, 2.43, 5.3e9), (3622, 0, 1e5, 2.94, 12.08e9)),
+    "air-water":    ((1, 0, 1e9, 1.4, 0.0), (1000, 0, 1e5, 7.15, 3.31e8)),
+    "water 1% dp":  ((1000, 0, 1.01e5, 7.15, 3.31e8), (1000, 0, 1e5, 7.15, 3.31e8)),
+}
+print(f"{'case':13s} {'iters':>5s} {'p* [Pa]':>11s} {'u* [m/s]':>11s} {'rhoL*':>9s} {'rhoR*':>9s}")
+for name, (L, R) in cases.items():
+    ps, us, h = solve_star(L, R)
+    print(f"{name:13s} {len(h):5d} {ps:11.4e} {us:11.4e} {star_density(ps, L[0], L[2], L[3], L[4]):9.2f} "
+          f"{star_density(ps, R[0], R[2], R[3], R[4]):9.2f}")
+
+ps, us, h = solve_star(*cases["epoxy-spinel"])
+print("epoxy-spinel Newton |dp|/p:", " ".join(f"{v:.1e}" for v in h))
+
+# 低マッハケース: 線形音響の予測と比較
+L, R = cases["water 1% dp"]
+c = np.sqrt(L[3] * (R[2] + R[4]) / R[0])
+ps, us, _ = solve_star(L, R)
+print(f"water c = {c:.1f} m/s, linear u = dp/(2 rho c) = {1000 / (2 * 1000 * c):.4e}, Mach = {us / c:.2e}")
+
+# p -> rho*e -> p の往復: 大きな Pinf の前で小さな p がどれだけ崩れるか
+def roundtrip_error(p, rho, g, pinf, dtype):
+    p, rho, g, pinf = (dtype(v) for v in (p, rho, g, pinf))
+    rhoe = (p + g * pinf) / (g - dtype(1))
+    back = (g - dtype(1)) * rhoe - g * pinf
+    return abs(float(back) - float(p)) / float(p)
+
+for name, pinf, g in [("spinel", 12.08e9, 2.94), ("water", 3.31e8, 7.15)]:
+    e32 = roundtrip_error(1e5, 1, g, pinf, np.float32)
+    e64 = roundtrip_error(1e5, 1, g, pinf, np.float64)
+    print(f"{name:6s} p=1e5 roundtrip rel. error: float32 {e32:.2e}, float64 {e64:.2e}")
+```
+
+```text
+case          iters     p* [Pa]    u* [m/s]     rhoL*     rhoR*
+epoxy-spinel      4  1.6901e+09  1.4248e+02   1758.84   3786.75
+air-water         4  9.8550e+08  3.9004e+02      0.99   1182.57
+water 1% dp       2  1.0050e+05  3.2497e-04   1000.00   1000.00
+epoxy-spinel Newton |dp|/p: 2.8e-02 5.4e-05 2.1e-10 2.8e-16
+water c = 1538.6 m/s, linear u = dp/(2 rho c) = 3.2497e-04, Mach = 2.11e-07
+spinel p=1e5 roundtrip rel. error: float32 1.70e-02, float64 0.00e+00
+water  p=1e5 roundtrip rel. error: float32 9.60e-04, float64 0.00e+00
+```
+
+上のコードをブラウザで直接動かしてみましょう。ボタンでケースを選び、Stepを押すとニュートン反復が1回ずつ進みます。収束するとPlayで時間が進み、厳密解の圧力・密度分布が描かれます。
+
+<StiffenedRiemannNewtonRace />
+
+エポキシ–スピネルの既定値では反復数4、$p^* = 1.6901\times10^9$ Paとなり、出力ブロックと一致します。右側の $P_\infty$ を0にすると、スピネルは気体のように最大約2倍まで圧縮され、$u^*$ が大きく増えます。water 1% dpでは $u^*$ と音響見積もりが4桁まで一致します。
+
+## 表の読み方：1.69 GPa、390 m/s、そして0.3 mm/s
+
+**エポキシ–スピネル。** 左の2.5 GPaが1.69 GPaまで下がります。エポキシ側には膨張波が進み、密度は1840から1758.84に減ります。スピネルは衝撃波で3622から3786.75へ4.5%圧縮されます。圧力比25,000という数字に比べ、密度変化は小さいです。二つの物質の $P_\infty$ が5.3 GPaと12.08 GPaで、初期圧力より大きいためです。
+
+**空気–水。** 1 GPaの空気が水を押しても、$p^*$ は0.9855 GPaで1.5%しか下がりません。水のインピーダンスが空気より圧倒的に大きく、空気はほぼ壁を押している状態です。それでも水は18%圧縮され、接触面は390 m/sで動きます。ノートの空気密度1 kg/m³と1 GPaの組み合わせは、空気の音速が約37,400 m/sであることを意味します。時間刻みを決めるときはこの速度が支配します。
+
+**ニュートン収束。** 相対変化量は $2.8\times10^{-2} \to 5.4\times10^{-5} \to 2.1\times10^{-10} \to 2.8\times10^{-16}$ と減りました。指数が毎回2倍になる2次収束です。極端な条件でも、音響初期値と下限があれば反復は難しくありませんでした。これはこの3ケースに限った観察です。
+
+## ノートの低マッハ見積もりはどこで間違えたか
+
+ノートには「$p$ 変化1% → $u \sim O(c_{\text{water}}\times0.01)$ ≈ 15 m/s」と書かれていました。この式は圧力の変化率 $\Delta p/p$ をマッハ数 $u/c$ と同じ大きさとみなしています。しかし線形音響では $u/c = \Delta p/(\rho c^2) = \Delta p/(\gamma(p + P_\infty))$ です。分母に来るのは $p$ ではなく $\gamma(p + P_\infty)$ です。水ではこの値が $p$ の約23,700倍になります。
+
+数値で確かめます。水では $\rho c \approx 1.54\times10^6$ Pa·s/mなので、1,000 Paは片側に約0.65 mm/sを生みます。両側が同じ水なら圧力差が半分ずつに分かれ、0.325 mm/sです。厳密解も $3.2497\times10^{-4}$ m/sで一致します。逆にマッハ0.01を得るには $\Delta p = 2\rho c\,u \approx 4.7\times10^7$ Pa、約470 barが必要です。この大きさでは線形領域を外れる可能性があるので、厳密解で確認し直すべきです。
+
+低マッハソルバーの検証が目的なら、マッハ2×10⁻⁷のケースはむしろ厳しい試験です。音波と流速の比が約500万だからです。この比が反復数をどう左右するかは[Weiss–Smith前処理の記事](/ja/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/)で計算しました。
+
+## $P_\infty$ の前の小さな圧力：桁落ち誤差の実測
+
+ノートは「$P_\infty \sim 10^{10}$ vs $p \sim 10^9$ → 桁落ちの危険」と警告しています。保存変数ソルバーは $\rho e$ から $p$ を取り戻します。このとき $\gamma P_\infty$ からほぼ同じ大きさの数を引く必要があります。出力の最後の2行がその往復誤差です。
+
+スピネル（$\gamma P_\infty = 3.55\times10^{10}$ Pa）で $10^5$ Paを取り戻すと、float32では1.7%ずれます。float32の有効桁は約7桁なので、$3.55\times10^{10}$ 付近の間隔が数千Paになるためです。float64ではこの入力で誤差が0になりました。一般にも間隔は $10^{-5}$ Pa程度で、相対誤差は $10^{-10}$ 以下です。つまり倍精度ソルバーではこの桁落ちは問題になりません。混合精度やGPUのfloat32カーネルに移すときに再確認すべき項目です。
+
+## この計算が保証しないこと
+
+- 原論文の条件との一致。ノートの条件は再構成値です。特にShyue（2006）の原試験の空気密度は異なる可能性があります。
+- ソルバー検証そのもの。ここにあるのは正解値です。実際の多相ソルバーでこの問題は解いていません。拡散界面の混合セルで生じる圧力振動は別の問題です。
+- 水中爆発と3相キャビテーションのケース。爆発生成物の状態方程式と相変化が必要で、この簡単な解析器の範囲を超えます。
+- 物質界面の熱力学的整合性。二つのstiffened gasの接触面は圧力と速度だけを合わせ、温度は不連続です。
+
+## 多相衝撃波管の結果を受け取ったら比べる四つの数値
+
+$p^*$、$u^*$、両側のスター領域密度です。上のコードは初期条件を変えるだけでそのまま使えます。数値解の台地の値がこの四つから1%以上ずれていたら、格子より先に界面処理を疑うべきです。低マッハケースを設計するときは、まず $\Delta p/(\rho c)$ で目標流速を計算します。その値が意図したマッハ数と違えば、試験条件から組み直します。

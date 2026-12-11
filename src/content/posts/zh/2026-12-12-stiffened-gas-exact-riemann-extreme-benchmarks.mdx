@@ -1,0 +1,187 @@
+---
+title: "Stiffened gas 精确黎曼解：环氧–尖晶石与空气–水激波管的参考值及低马赫估算错误"
+date: 2026-12-12
+description: "用 stiffened gas 精确黎曼解计算三个极端两相激波管的接触面压力与速度，并纠正源笔记中马赫数估算的错误。"
+tags: ["Stiffened-Gas", "Riemann-Solver", "Compressible-Multiphase", "Paper-Review"]
+locale: zh
+slug: 2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks
+takeaway: "水中 1% 的压力差产生的流速不是 15 m/s，而是 0.3 mm/s。原因是 P∞ 抬高了声速；同一个精确解还给出环氧–尖晶石和空气–水激波管的参考值。"
+draft: false
+---
+import { StiffenedGasIsentropeLab } from '@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedGasIsentropeLab'
+import { StiffenedRiemannNewtonRace } from '@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedRiemannNewtonRace'
+
+给水施加相当于大气压 1% 的压力差，会产生多大的流速？作者的基准算例笔记写着"约 15 m/s，马赫 0.01"。实际计算结果是 0.000325 m/s，马赫 2×10⁻⁷。两者相差将近五个数量级。本文用 stiffened gas（刚化气体，在理想气体状态方程上加一个常数压力 $P_\infty$ 来近似液体和固体）的精确黎曼解说明这个差距从何而来。同一段代码还给出笔记中两个极端激波管的参考值。读完后，你会得到可用于验证可压缩多相求解器的标准答案，以及生成这些数字的 40 行代码。
+
+## 笔记里写了什么，本文核实了什么
+
+起点是 2026 年 4 月整理的"极端两相一维基准算例"笔记。笔记列出了 Saurel–Abgrall（1999）环氧–尖晶石激波管、Shyue（2006）气–水激波管、水下爆炸，以及液体中的低马赫压力波。笔记本身也注明，原论文大多需付费，条件是根据摘要和已有文献重构的。因此下面的数字是**针对笔记所写初始条件的精确解**，并未与原论文的表格或图形对照。
+
+本文实际做了三件事：
+
+- 对笔记中的三组初始条件计算两种物质的 stiffened gas 精确黎曼解。
+- 用精确解和线性声学估算复核笔记中的低马赫估算（15 m/s）。
+- 在 float32 和 float64 下测量笔记所警告的"大 $P_\infty$ 导致的抵消误差"。
+
+理想气体精确黎曼解的结构见[Godunov 与 Riemann 问题的概念](/zh/posts/2026-05-18-godunov-exact-riemann-shock-tube/)。这里的区别只在于有两种物质，并且多了 $P_\infty$ 项。
+
+## 为什么同样的压力下水几乎不被压缩
+
+stiffened gas 状态方程如下：
+
+$$
+p = (\gamma - 1)\rho e - \gamma P_\infty, \qquad c^2 = \frac{\gamma\,(p + P_\infty)}{\rho}
+$$
+
+$\rho$ 为密度，$e$ 为比内能，$\gamma$ 是占据比热比位置的拟合常数，$c$ 为声速。水的常用取值为 $\gamma = 7.15$、$P_\infty = 3.31\times10^8$ Pa。大气压 $10^5$ Pa 仅为 $P_\infty$ 的 0.03%。所以水的声速由 $P_\infty$ 而非压力决定，计算约为 1,539 m/s。
+
+等熵压缩时 $(p + P_\infty)/\rho^\gamma$ 保持不变。压力增加 $10^6$ Pa，水中的分子 $p + P_\infty$ 只增大 0.3%。密度变化再除以 $\gamma$，约为 0.04%。同样压力下，空气会被压缩数倍。
+
+在下面的模拟中亲自操作一下。同一个活塞压力同时压缩空气柱和水柱。
+
+<StiffenedGasIsentropeLab />
+
+即使把 Δp 提高到 $10^9$ Pa，水柱也几乎不缩短。右图中，绿色曲线要到红色虚线 $P_\infty$ 附近才开始变平。把水的 $P_\infty$ 调到 0，水就表现得像气体。也请留意声阻抗比（Z ratio）从数千倍降到数十倍。
+
+## 把两种物质的黎曼问题化为一个方程
+
+初始时左状态 L 与右状态 R 相接。随着时间推移，接触面两侧形成压力 $p^*$、速度 $u^*$ 相同的星区（star region）。两侧各传播一道激波或稀疏波。$p^*$ 是下列标量方程的根：
+
+$$
+f_L(p^*) + f_R(p^*) + u_R - u_L = 0
+$$
+
+$f_K$ 是穿过 K 侧波时的速度变化。在理想气体公式（Toro 教材的形式）中把 $p$ 换成 $p + P_\infty$，就得到 stiffened gas 的公式。两侧的 $P_\infty$ 不同。若 $p^* > p_K$ 用激波公式，否则用稀疏波公式。
+
+$$
+f_K^{\text{shock}} = (\bar p^* - \bar p_K)\sqrt{\frac{A_K}{\bar p^* + B_K}}, \qquad f_K^{\text{rare}} = \frac{2c_K}{\gamma_K - 1}\left[\left(\frac{\bar p^*}{\bar p_K}\right)^{\frac{\gamma_K - 1}{2\gamma_K}} - 1\right]
+$$
+
+其中 $\bar p = p + P_{\infty,K}$，$A_K = 2/((\gamma_K+1)\rho_K)$，$B_K = \bar p_K(\gamma_K-1)/(\gamma_K+1)$。牛顿迭代的初值取线性声学近似 $p^{(0)} = (Z_R p_L + Z_L p_R)/(Z_L + Z_R)$，$Z = \rho c$ 为声阻抗。迭代中设置下限，保证 $p + P_\infty$ 不为负。
+
+## 代码：一次求解笔记中的三组条件
+
+```python
+import numpy as np
+
+# 状态: (rho [kg/m3], u [m/s], p [Pa], gamma, Pinf [Pa])
+def sg_side_f(ps, rho, p, g, pinf):
+    """单侧波的速度增量 f_K(p*) 及其导数（Toro 公式中 p 平移为 p+Pinf）"""
+    pb, sb = p + pinf, ps + pinf
+    c = np.sqrt(g * pb / rho)
+    if sb > pb:                                  # 激波
+        A, B = 2 / ((g + 1) * rho), (g - 1) / (g + 1) * pb
+        q = np.sqrt(A / (sb + B))
+        return (sb - pb) * q, q * (1 - 0.5 * (sb - pb) / (sb + B))
+    r = sb / pb                                  # 稀疏波
+    return 2 * c / (g - 1) * (r ** ((g - 1) / (2 * g)) - 1), r ** (-(g + 1) / (2 * g)) / (rho * c)
+
+def solve_star(L, R, tol=1e-12, itmax=50):
+    """用牛顿迭代求接触面压力 p*，并返回迭代历史"""
+    floor = -min(L[4], R[4]) + 1e-6 * max(L[2] + L[4], R[2] + R[4])
+    zL = L[0] * np.sqrt(L[3] * (L[2] + L[4]) / L[0])
+    zR = R[0] * np.sqrt(R[3] * (R[2] + R[4]) / R[0])
+    ps = (zR * L[2] + zL * R[2] + zL * zR * (L[1] - R[1])) / (zL + zR)  # 声阻抗估计
+    ps = max(ps, floor)
+    hist = []
+    for k in range(1, itmax + 1):
+        fL, dL = sg_side_f(ps, L[0], L[2], L[3], L[4])
+        fR, dR = sg_side_f(ps, R[0], R[2], R[3], R[4])
+        new = max(ps - (fL + fR + R[1] - L[1]) / (dL + dR), floor)
+        change = abs(new - ps) / abs(0.5 * (new + ps))
+        ps = new
+        hist.append(change)
+        if change < tol:
+            break
+    fL, _ = sg_side_f(ps, L[0], L[2], L[3], L[4])
+    fR, _ = sg_side_f(ps, R[0], R[2], R[3], R[4])
+    return ps, 0.5 * (L[1] + R[1]) + 0.5 * (fR - fL), hist
+
+def star_density(ps, rho, p, g, pinf):
+    pb, sb, m = p + pinf, ps + pinf, (g - 1) / (g + 1)
+    if sb > pb:
+        return rho * (sb / pb + m) / (m * sb / pb + 1)
+    return rho * (sb / pb) ** (1 / g)
+
+cases = {
+    "epoxy-spinel": ((1840, 0, 2.5e9, 2.43, 5.3e9), (3622, 0, 1e5, 2.94, 12.08e9)),
+    "air-water":    ((1, 0, 1e9, 1.4, 0.0), (1000, 0, 1e5, 7.15, 3.31e8)),
+    "water 1% dp":  ((1000, 0, 1.01e5, 7.15, 3.31e8), (1000, 0, 1e5, 7.15, 3.31e8)),
+}
+print(f"{'case':13s} {'iters':>5s} {'p* [Pa]':>11s} {'u* [m/s]':>11s} {'rhoL*':>9s} {'rhoR*':>9s}")
+for name, (L, R) in cases.items():
+    ps, us, h = solve_star(L, R)
+    print(f"{name:13s} {len(h):5d} {ps:11.4e} {us:11.4e} {star_density(ps, L[0], L[2], L[3], L[4]):9.2f} "
+          f"{star_density(ps, R[0], R[2], R[3], R[4]):9.2f}")
+
+ps, us, h = solve_star(*cases["epoxy-spinel"])
+print("epoxy-spinel Newton |dp|/p:", " ".join(f"{v:.1e}" for v in h))
+
+# 低马赫算例: 与线性声学预测比较
+L, R = cases["water 1% dp"]
+c = np.sqrt(L[3] * (R[2] + R[4]) / R[0])
+ps, us, _ = solve_star(L, R)
+print(f"water c = {c:.1f} m/s, linear u = dp/(2 rho c) = {1000 / (2 * 1000 * c):.4e}, Mach = {us / c:.2e}")
+
+# p -> rho*e -> p 往返: 大 Pinf 面前小 p 会损失多少
+def roundtrip_error(p, rho, g, pinf, dtype):
+    p, rho, g, pinf = (dtype(v) for v in (p, rho, g, pinf))
+    rhoe = (p + g * pinf) / (g - dtype(1))
+    back = (g - dtype(1)) * rhoe - g * pinf
+    return abs(float(back) - float(p)) / float(p)
+
+for name, pinf, g in [("spinel", 12.08e9, 2.94), ("water", 3.31e8, 7.15)]:
+    e32 = roundtrip_error(1e5, 1, g, pinf, np.float32)
+    e64 = roundtrip_error(1e5, 1, g, pinf, np.float64)
+    print(f"{name:6s} p=1e5 roundtrip rel. error: float32 {e32:.2e}, float64 {e64:.2e}")
+```
+
+```text
+case          iters     p* [Pa]    u* [m/s]     rhoL*     rhoR*
+epoxy-spinel      4  1.6901e+09  1.4248e+02   1758.84   3786.75
+air-water         4  9.8550e+08  3.9004e+02      0.99   1182.57
+water 1% dp       2  1.0050e+05  3.2497e-04   1000.00   1000.00
+epoxy-spinel Newton |dp|/p: 2.8e-02 5.4e-05 2.1e-10 2.8e-16
+water c = 1538.6 m/s, linear u = dp/(2 rho c) = 3.2497e-04, Mach = 2.11e-07
+spinel p=1e5 roundtrip rel. error: float32 1.70e-02, float64 0.00e+00
+water  p=1e5 roundtrip rel. error: float32 9.60e-04, float64 0.00e+00
+```
+
+在浏览器里直接运行上面的代码。用按钮选择算例，按 Step 每次推进一次牛顿迭代。收敛后按 Play 推进时间，绘出精确解的压力和密度分布。
+
+<StiffenedRiemannNewtonRace />
+
+在环氧–尖晶石默认值下，迭代 4 次，$p^* = 1.6901\times10^9$ Pa，与输出块一致。把右侧 $P_\infty$ 调到 0，尖晶石会像气体一样被压缩到最多约 2 倍，$u^*$ 大幅增加。在 water 1% dp 中，$u^*$ 与声学估算值四位有效数字一致。
+
+## 读表：1.69 GPa、390 m/s 和 0.3 mm/s
+
+**环氧–尖晶石。** 左侧 2.5 GPa 降到 1.69 GPa。稀疏波进入环氧，密度从 1840 降到 1758.84。激波把尖晶石从 3622 压缩到 3786.75，即 4.5%。与 25,000 的压力比相比，密度变化很小。原因是两种物质的 $P_\infty$ 分别为 5.3 GPa 和 12.08 GPa，都大于初始压力。
+
+**空气–水。** 1 GPa 的空气推动水，$p^*$ 为 0.9855 GPa，只下降 1.5%。水的阻抗远大于空气，空气几乎是在推一堵墙。即便如此，水仍被压缩 18%，接触面以 390 m/s 运动。笔记中空气密度 1 kg/m³ 配 1 GPa，意味着空气声速约 37,400 m/s。确定时间步长时由这个速度主导。
+
+**牛顿收敛。** 相对变化量依次为 $2.8\times10^{-2} \to 5.4\times10^{-5} \to 2.1\times10^{-10} \to 2.8\times10^{-16}$。指数每步翻倍，是二阶收敛。即使在极端条件下，只要有声学初值和下限，迭代并不困难。这一观察仅限于这三个算例。
+
+## 笔记的低马赫估算错在哪里
+
+笔记写道"$p$ 变化 1% → $u \sim O(c_{\text{water}}\times0.01)$ ≈ 15 m/s"。这个式子把压力相对变化 $\Delta p/p$ 当作与马赫数 $u/c$ 同量级。但在线性声学中 $u/c = \Delta p/(\rho c^2) = \Delta p/(\gamma(p + P_\infty))$。分母是 $\gamma(p + P_\infty)$ 而不是 $p$。对水而言，这个值约为 $p$ 的 23,700 倍。
+
+用数字验证：水的 $\rho c \approx 1.54\times10^6$ Pa·s/m，所以 1,000 Pa 在单侧产生约 0.65 mm/s。两侧都是水时压力差平分，结果为 0.325 mm/s。精确解同样是 $3.2497\times10^{-4}$ m/s。反过来，要达到马赫 0.01 需要 $\Delta p = 2\rho c\,u \approx 4.7\times10^7$ Pa，约 470 bar。这个量级可能已超出线性范围，应再用精确解确认。
+
+如果目的是验证低马赫求解器，马赫 2×10⁻⁷ 的算例反而是更严苛的测试，因为声速与流速之比约为 500 万。这个比值如何决定迭代次数，已在 [Weiss–Smith 预处理一文](/zh/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/)中计算。
+
+## $P_\infty$ 面前的小压力：抵消误差实测
+
+笔记警告"$P_\infty \sim 10^{10}$ vs $p \sim 10^9$ → 有抵消风险"。守恒变量求解器从 $\rho e$ 反求 $p$，需要从 $\gamma P_\infty$ 中减去一个几乎同样大的数。输出最后两行就是这种往返误差。
+
+在尖晶石（$\gamma P_\infty = 3.55\times10^{10}$ Pa）中反求 $10^5$ Pa，float32 误差为 1.7%。float32 约有 7 位有效数字，$3.55\times10^{10}$ 附近的间隔达数千 Pa。float64 在这个输入下误差为 0。一般而言间隔约为 $10^{-5}$ Pa，相对误差低于 $10^{-10}$。也就是说，在双精度求解器中这种抵消不成问题。迁移到混合精度或 GPU float32 内核时需要重新检查。
+
+## 这个计算不能保证什么
+
+- 与原论文条件一致。笔记的条件是重构值，尤其 Shyue（2006）原始算例中的空气密度可能不同。
+- 求解器验证本身。这里给出的是标准答案。没有用实际多相求解器计算这些问题。扩散界面混合单元中的压力振荡是另一个问题。
+- 水下爆炸和三相空化算例。需要爆轰产物状态方程和相变，超出这个简单求解器的范围。
+- 物质界面的热力学一致性。两种 stiffened gas 之间的接触面只匹配压力和速度，温度是间断的。
+
+## 拿到多相激波管结果时要对比的四个数
+
+$p^*$、$u^*$ 以及两侧星区密度。上面的代码只需改初始条件即可直接使用。如果数值解平台值偏离这四个数超过 1%，应先怀疑界面处理，而不是网格。设计低马赫算例时，先用 $\Delta p/(\rho c)$ 算出目标流速。若与预期马赫数不符，先重新设定测试条件。

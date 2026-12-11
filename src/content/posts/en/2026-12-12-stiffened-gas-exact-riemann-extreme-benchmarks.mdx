@@ -1,0 +1,187 @@
+---
+title: "Exact Stiffened-Gas Riemann Solutions: Reference Values for Epoxy–Spinel and Air–Water Shock Tubes, and a Low-Mach Misestimate"
+date: 2026-12-12
+description: "Exact two-material stiffened-gas Riemann solutions give star pressure and velocity for three extreme two-phase shock tubes, and expose a five-orders-of-magnitude error in a low-Mach estimate."
+tags: ["Stiffened-Gas", "Riemann-Solver", "Compressible-Multiphase", "Paper-Review"]
+locale: en
+slug: 2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks
+takeaway: "A 1% pressure difference in water drives 0.3 mm/s, not 15 m/s, because P∞ sets the sound speed. The same exact solver gives reference values for the epoxy–spinel and air–water shock tubes."
+draft: false
+---
+import { StiffenedGasIsentropeLab } from '@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedGasIsentropeLab'
+import { StiffenedRiemannNewtonRace } from '@/components/post-viz/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/StiffenedRiemannNewtonRace'
+
+Apply a pressure difference of 1% of atmospheric to water. How fast does it move? The author's benchmark notes say "about 15 m/s, Mach 0.01." The actual number is 0.000325 m/s, Mach 2×10⁻⁷. That is almost five orders of magnitude off. This post traces the gap using the exact Riemann solution for a stiffened gas (an equation of state that mimics liquids and solids by adding a constant pressure $P_\infty$ to the ideal-gas law). The same code also produces reference values for two extreme shock tubes from the notes. You leave with target numbers for validating a compressible multiphase solver and the 40 lines of code that generate them.
+
+## What the notes claim and what was checked
+
+The starting point is an "extreme two-phase 1D benchmarks" note written in April 2026. It lists the Saurel–Abgrall (1999) epoxy–spinel shock tube, the Shyue (2006) gas–water shock tube, an underwater explosion, and a low-Mach pressure wave in a liquid. As the note itself says, most of the original papers are paywalled, so the conditions were reconstructed from abstracts and secondary literature. The numbers below are therefore **exact solutions for the initial conditions written in the note**. They were not compared with tables or figures from the original papers.
+
+Three things were done here:
+
+- Computed exact two-material stiffened-gas Riemann solutions for three initial conditions from the note.
+- Checked the note's low-Mach estimate (15 m/s) against the exact solution and a linear acoustic estimate.
+- Measured, in float32 and float64, the "cancellation with large $P_\infty$" that the note warns about.
+
+The structure of the ideal-gas exact Riemann solution is covered in [Godunov and the Riemann problem](/en/posts/2026-05-18-godunov-exact-riemann-shock-tube/). The only differences here are two materials and the $P_\infty$ term.
+
+## Why water barely compresses under the same pressure
+
+The stiffened-gas equation of state reads:
+
+$$
+p = (\gamma - 1)\rho e - \gamma P_\infty, \qquad c^2 = \frac{\gamma\,(p + P_\infty)}{\rho}
+$$
+
+$\rho$ is density, $e$ specific internal energy, $\gamma$ a fitted constant in the place of the heat-capacity ratio, and $c$ the sound speed. Typical values for water are $\gamma = 7.15$ and $P_\infty = 3.31\times10^8$ Pa. Atmospheric pressure, $10^5$ Pa, is only 0.03% of $P_\infty$. So water's sound speed is set by $P_\infty$, not by pressure. It comes out to about 1,539 m/s.
+
+Along an isentrope, $(p + P_\infty)/\rho^\gamma$ stays constant. Raise the pressure by $10^6$ Pa and the numerator $p + P_\infty$ in water grows by only 0.3%. The density change is that divided by $\gamma$, about 0.04%. Air at the same pressure compresses several-fold.
+
+Try it in the simulation below. One piston pressure pushes on an air column and a water column at the same time.
+
+<StiffenedGasIsentropeLab />
+
+Even at Δp = $10^9$ Pa the water column hardly shortens. On the right, the green curve only starts to bend near the red dashed $P_\infty$ line. Drop water's $P_\infty$ to zero and it behaves like a gas. Watch the acoustic impedance ratio (Z ratio) fall from thousands to tens.
+
+## A two-material Riemann problem as one equation
+
+Initially a left state L touches a right state R. Over time a star region forms around the contact, with a common pressure $p^*$ and velocity $u^*$. A shock or a rarefaction travels into each side. $p^*$ is the root of a scalar equation:
+
+$$
+f_L(p^*) + f_R(p^*) + u_R - u_L = 0
+$$
+
+$f_K$ is the velocity jump across the wave on side K. Replace $p$ with $p + P_\infty$ in the ideal-gas formulas (in the form of Toro's textbook) and you have the stiffened-gas version. $P_\infty$ differs per side. Use the shock branch when $p^* > p_K$, the rarefaction branch otherwise.
+
+$$
+f_K^{\text{shock}} = (\bar p^* - \bar p_K)\sqrt{\frac{A_K}{\bar p^* + B_K}}, \qquad f_K^{\text{rare}} = \frac{2c_K}{\gamma_K - 1}\left[\left(\frac{\bar p^*}{\bar p_K}\right)^{\frac{\gamma_K - 1}{2\gamma_K}} - 1\right]
+$$
+
+Here $\bar p = p + P_{\infty,K}$, $A_K = 2/((\gamma_K+1)\rho_K)$ and $B_K = \bar p_K(\gamma_K-1)/(\gamma_K+1)$. Newton's method starts from the linear acoustic guess $p^{(0)} = (Z_R p_L + Z_L p_R)/(Z_L + Z_R)$, where $Z = \rho c$ is the acoustic impedance. A floor keeps $p + P_\infty$ positive during the iteration.
+
+## Code: solving the three cases from the note
+
+```python
+import numpy as np
+
+# state: (rho [kg/m3], u [m/s], p [Pa], gamma, Pinf [Pa])
+def sg_side_f(ps, rho, p, g, pinf):
+    """velocity jump f_K(p*) across one wave and its derivative (Toro's formula with p shifted to p+Pinf)"""
+    pb, sb = p + pinf, ps + pinf
+    c = np.sqrt(g * pb / rho)
+    if sb > pb:                                  # shock
+        A, B = 2 / ((g + 1) * rho), (g - 1) / (g + 1) * pb
+        q = np.sqrt(A / (sb + B))
+        return (sb - pb) * q, q * (1 - 0.5 * (sb - pb) / (sb + B))
+    r = sb / pb                                  # rarefaction
+    return 2 * c / (g - 1) * (r ** ((g - 1) / (2 * g)) - 1), r ** (-(g + 1) / (2 * g)) / (rho * c)
+
+def solve_star(L, R, tol=1e-12, itmax=50):
+    """find the contact pressure p* by Newton iteration; also return the history"""
+    floor = -min(L[4], R[4]) + 1e-6 * max(L[2] + L[4], R[2] + R[4])
+    zL = L[0] * np.sqrt(L[3] * (L[2] + L[4]) / L[0])
+    zR = R[0] * np.sqrt(R[3] * (R[2] + R[4]) / R[0])
+    ps = (zR * L[2] + zL * R[2] + zL * zR * (L[1] - R[1])) / (zL + zR)  # acoustic-impedance guess
+    ps = max(ps, floor)
+    hist = []
+    for k in range(1, itmax + 1):
+        fL, dL = sg_side_f(ps, L[0], L[2], L[3], L[4])
+        fR, dR = sg_side_f(ps, R[0], R[2], R[3], R[4])
+        new = max(ps - (fL + fR + R[1] - L[1]) / (dL + dR), floor)
+        change = abs(new - ps) / abs(0.5 * (new + ps))
+        ps = new
+        hist.append(change)
+        if change < tol:
+            break
+    fL, _ = sg_side_f(ps, L[0], L[2], L[3], L[4])
+    fR, _ = sg_side_f(ps, R[0], R[2], R[3], R[4])
+    return ps, 0.5 * (L[1] + R[1]) + 0.5 * (fR - fL), hist
+
+def star_density(ps, rho, p, g, pinf):
+    pb, sb, m = p + pinf, ps + pinf, (g - 1) / (g + 1)
+    if sb > pb:
+        return rho * (sb / pb + m) / (m * sb / pb + 1)
+    return rho * (sb / pb) ** (1 / g)
+
+cases = {
+    "epoxy-spinel": ((1840, 0, 2.5e9, 2.43, 5.3e9), (3622, 0, 1e5, 2.94, 12.08e9)),
+    "air-water":    ((1, 0, 1e9, 1.4, 0.0), (1000, 0, 1e5, 7.15, 3.31e8)),
+    "water 1% dp":  ((1000, 0, 1.01e5, 7.15, 3.31e8), (1000, 0, 1e5, 7.15, 3.31e8)),
+}
+print(f"{'case':13s} {'iters':>5s} {'p* [Pa]':>11s} {'u* [m/s]':>11s} {'rhoL*':>9s} {'rhoR*':>9s}")
+for name, (L, R) in cases.items():
+    ps, us, h = solve_star(L, R)
+    print(f"{name:13s} {len(h):5d} {ps:11.4e} {us:11.4e} {star_density(ps, L[0], L[2], L[3], L[4]):9.2f} "
+          f"{star_density(ps, R[0], R[2], R[3], R[4]):9.2f}")
+
+ps, us, h = solve_star(*cases["epoxy-spinel"])
+print("epoxy-spinel Newton |dp|/p:", " ".join(f"{v:.1e}" for v in h))
+
+# low-Mach case: compare with the linear acoustic prediction
+L, R = cases["water 1% dp"]
+c = np.sqrt(L[3] * (R[2] + R[4]) / R[0])
+ps, us, _ = solve_star(L, R)
+print(f"water c = {c:.1f} m/s, linear u = dp/(2 rho c) = {1000 / (2 * 1000 * c):.4e}, Mach = {us / c:.2e}")
+
+# p -> rho*e -> p round trip: how badly a small p survives next to a large Pinf
+def roundtrip_error(p, rho, g, pinf, dtype):
+    p, rho, g, pinf = (dtype(v) for v in (p, rho, g, pinf))
+    rhoe = (p + g * pinf) / (g - dtype(1))
+    back = (g - dtype(1)) * rhoe - g * pinf
+    return abs(float(back) - float(p)) / float(p)
+
+for name, pinf, g in [("spinel", 12.08e9, 2.94), ("water", 3.31e8, 7.15)]:
+    e32 = roundtrip_error(1e5, 1, g, pinf, np.float32)
+    e64 = roundtrip_error(1e5, 1, g, pinf, np.float64)
+    print(f"{name:6s} p=1e5 roundtrip rel. error: float32 {e32:.2e}, float64 {e64:.2e}")
+```
+
+```text
+case          iters     p* [Pa]    u* [m/s]     rhoL*     rhoR*
+epoxy-spinel      4  1.6901e+09  1.4248e+02   1758.84   3786.75
+air-water         4  9.8550e+08  3.9004e+02      0.99   1182.57
+water 1% dp       2  1.0050e+05  3.2497e-04   1000.00   1000.00
+epoxy-spinel Newton |dp|/p: 2.8e-02 5.4e-05 2.1e-10 2.8e-16
+water c = 1538.6 m/s, linear u = dp/(2 rho c) = 3.2497e-04, Mach = 2.11e-07
+spinel p=1e5 roundtrip rel. error: float32 1.70e-02, float64 0.00e+00
+water  p=1e5 roundtrip rel. error: float32 9.60e-04, float64 0.00e+00
+```
+
+Run the code above in your browser. Pick a case with the buttons, then press Step to advance one Newton iteration at a time. Once it converges, Play advances time and draws the exact pressure and density profiles.
+
+<StiffenedRiemannNewtonRace />
+
+With the epoxy–spinel defaults you get 4 iterations and $p^* = 1.6901\times10^9$ Pa, matching the output block. Drop the right $P_\infty$ to zero and spinel compresses like a gas, by up to about 2×, while $u^*$ grows sharply. In water 1% dp, $u^*$ and the acoustic estimate agree to four digits.
+
+## Reading the table: 1.69 GPa, 390 m/s, and 0.3 mm/s
+
+**Epoxy–spinel.** The left 2.5 GPa drops to 1.69 GPa. A rarefaction enters the epoxy and its density falls from 1840 to 1758.84. A shock compresses the spinel from 3622 to 3786.75, or 4.5%. For a 25,000:1 pressure ratio that is a small density change. The reason is that both $P_\infty$ values, 5.3 and 12.08 GPa, exceed the initial pressures.
+
+**Air–water.** When 1 GPa air pushes on water, $p^*$ is 0.9855 GPa, only 1.5% lower. Water's impedance dwarfs air's, so the air is essentially pushing on a wall. Water still compresses by 18% and the contact moves at 390 m/s. The note's combination of 1 kg/m³ air at 1 GPa implies an air sound speed of about 37,400 m/s. That speed dominates the time step.
+
+**Newton convergence.** The relative change went $2.8\times10^{-2} \to 5.4\times10^{-5} \to 2.1\times10^{-10} \to 2.8\times10^{-16}$. The exponent doubles each step: quadratic convergence. Even under extreme conditions, an acoustic starting guess plus a floor made the iteration easy. That observation is limited to these three cases.
+
+## Where the note's low-Mach estimate went wrong
+
+The note wrote "1% change in $p$ → $u \sim O(c_{\text{water}}\times0.01)$ ≈ 15 m/s." That sets the relative pressure change $\Delta p/p$ equal in size to the Mach number $u/c$. In linear acoustics, however, $u/c = \Delta p/(\rho c^2) = \Delta p/(\gamma(p + P_\infty))$. The denominator is $\gamma(p + P_\infty)$, not $p$. In water that is about 23,700 times $p$.
+
+In numbers: water has $\rho c \approx 1.54\times10^6$ Pa·s/m, so 1,000 Pa produces about 0.65 mm/s on one side. With water on both sides the jump splits in half, giving 0.325 mm/s. The exact solution agrees: $3.2497\times10^{-4}$ m/s. Conversely, Mach 0.01 needs $\Delta p = 2\rho c\,u \approx 4.7\times10^7$ Pa, about 470 bar. At that level linearity may no longer hold, so recheck with the exact solver.
+
+For low-Mach solver validation, the Mach 2×10⁻⁷ case is actually the harsher test. The ratio of acoustic to flow speed is about five million. How that ratio drives iteration counts is computed in the [Weiss–Smith preconditioning post](/en/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/).
+
+## A small pressure next to $P_\infty$: measured cancellation error
+
+The note warns "$P_\infty \sim 10^{10}$ vs $p \sim 10^9$ → cancellation risk." A conservative solver recovers $p$ from $\rho e$. That requires subtracting a nearly equal number from $\gamma P_\infty$. The last two lines of the output are that round-trip error.
+
+Recovering $10^5$ Pa in spinel ($\gamma P_\infty = 3.55\times10^{10}$ Pa) is 1.7% off in float32. Float32 carries about 7 significant digits, so the spacing near $3.55\times10^{10}$ is thousands of Pa. In float64 the error for this input came out as zero. In general the spacing is around $10^{-5}$ Pa, keeping the relative error below $10^{-10}$. So in a double-precision solver this cancellation is not a problem. It is worth rechecking when moving to mixed precision or float32 GPU kernels.
+
+## What this calculation does not guarantee
+
+- Agreement with the original papers. The note's conditions are reconstructions. In particular, the air density in Shyue's (2006) original test may differ.
+- Solver validation itself. What is here is the answer key. No multiphase solver was run on these problems. Pressure oscillations in mixed cells of a diffuse interface are a separate issue.
+- The underwater-explosion and three-phase cavitation cases. They need a detonation-products equation of state and phase change, beyond this simple solver.
+- Thermodynamic consistency at the material interface. The contact between two stiffened gases matches only pressure and velocity; temperature jumps.
+
+## Four numbers to compare when you get multiphase shock-tube results
+
+$p^*$, $u^*$, and the star-region density on each side. The code above works as is with new initial conditions. If a numerical plateau misses these four numbers by more than 1%, suspect the interface treatment before the grid. When designing a low-Mach case, compute the target velocity first with $\Delta p/(\rho c)$. If it differs from the intended Mach number, fix the test conditions first.
