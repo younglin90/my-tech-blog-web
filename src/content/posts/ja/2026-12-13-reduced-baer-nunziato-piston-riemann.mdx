@@ -1,0 +1,215 @@
+---
+title: "体積分率ひとつで動く固体：縮約Baer–Nunziatoモデルのピストン・リーマン問題RP1–RP3を再現する"
+date: 2026-12-13
+description: "Kemm–Gaburro–Thein–Dumbser(2020)の縮約BNモデルで、界面の気体速度が固体速度に一致するかを1次経路保存FVで再現し、εの影響を測りました。"
+tags: ["Baer-Nunziato", "Diffuse-Interface", "Riemann-Solver", "IBM", "Paper-Review"]
+locale: ja
+slug: 2026-12-13-reduced-baer-nunziato-piston-riemann
+takeaway: "αが0から1へ跳ぶと、非貫通条件は方程式が自ら作ります。ただし実際のコードはαをεで下限処理するので、壁際の気体速度は固体速度からおよそεだけずれます。"
+draft: false
+---
+import { PistonWallWaveLab } from '@/components/post-viz/2026-12-13-reduced-baer-nunziato-piston-riemann/PistonWallWaveLab'
+import { ReducedBnPistonFvRace } from '@/components/post-viz/2026-12-13-reduced-baer-nunziato-piston-riemann/ReducedBnPistonFvRace'
+
+## 境界条件を書かずに壁ができる
+
+固体まわりの圧縮性流れを解くとき、ふつうは壁境界条件をコードに書きます。ところがKemm、Gaburro、Thein、Dumbserの2020年の論文は、その条件を一行も書きません。固体は体積分率（volume fraction、セル内で気体が占める割合）$\alpha$だけで表されます。それでも界面での気体の法線速度は固体速度に一致すると、著者らは証明しています。本記事ではその証明をたどり、論文の1次元ピストン・リーマン問題RP1–RP3を1次有限体積法で再現します。最後に、実際のコードが$\alpha=0$の代わりに$\alpha=\varepsilon$を使うと壁速度がどれだけずれるかを測ります。
+
+原論文は高次ADER-DGと事後サブセルFVリミタを使っています。ここで実行したのは、はるかに単純な1次の経路保存Rusanovスキームです。論文の図の値は画像としてしか残っておらず、数値を直接照合できませんでした。代わりにToroの厳密解を基準にしています。
+
+## 7本の方程式から5本へ：何を捨てたか
+
+出発点は2相7方程式のBaer–Nunziato（BN）モデルです。相ごとに質量・運動量・エネルギーの式があり、$\alpha$の輸送式が1本加わります。著者らは界面速度を固体速度（$\mathbf v_I=\mathbf v_s$）、界面圧力を気体圧力（$p_I=p$）に選びます。固体を変形しない剛体とすれば、固体側の式は$\partial_t \mathbf v_s=0$だけが残ります。
+
+$$
+\begin{aligned}
+&\partial_t \alpha + \mathbf v_s\cdot\nabla\alpha = 0,\\
+&\partial_t(\alpha\rho) + \nabla\cdot(\alpha\rho\mathbf v) = 0,\\
+&\partial_t(\alpha\rho\mathbf v) + \nabla\cdot(\alpha\rho\mathbf v\otimes\mathbf v + \alpha p\mathbf I) - p\nabla\alpha = 0,\\
+&\partial_t(\alpha\rho E) + \nabla\cdot[(\alpha\rho E+\alpha p)\mathbf v] - p\,\mathbf v_s\cdot\nabla\alpha = 0,\\
+&\partial_t \mathbf v_s = 0.
+\end{aligned}
+$$
+
+$\rho, \mathbf v, p, E$は気体の密度・速度・圧力・単位質量あたりの全エネルギーです。$\alpha=1$は純粋な気体、$\alpha=0$は固体内部です。運動量式の$-p\nabla\alpha$は、埋め込み境界法（IBM、直交格子に物体を力の項として埋め込む手法）の強制項と同じ役割を果たします。$\alpha$が階段関数なら$\nabla\alpha$はディラックのデルタで、拡散界面ではその近似になります。$\nabla\alpha$はそのまま物体表面の法線ベクトルの役も担います。
+
+下のシミュレーションで実際に操作してみましょう。上の帯は固体（灰色）と気体（圧力で色分け）、下は$x$–$t$波動線図です。
+
+<PistonWallWaveLab />
+
+固体速度$u_s$を正にすると赤い衝撃波が生じ、負にすると青い膨張扇が開きます。どちらの場合も黄色の「gas u at wall」は$u_s$と一致します。気体粒子は壁を突き抜けず、壁と一緒に動きます。
+
+## 固有値はαを知らない
+
+1次元の原始変数$V=(\alpha,\rho,u,s,u_s)$で書くと、系行列の固有値は次のとおりです。
+
+$$
+\lambda_0=u_s,\quad \lambda_{1,1}=u-a,\quad \lambda_{1,2}=u,\quad \lambda_{1,3}=u+a,\quad \lambda_2=0
+$$
+
+$a$は気体の音速、$s$は比エントロピーです。どの固有値にも$\alpha$は含まれません。そのため物体がどれほど複雑でも、CFL時間刻みは気体音速と固体速度だけで決まります。これがこのモデルの実用上の利点です。$\alpha$は$\lambda_0=u_s$の波を横切るときにだけ変わります。つまり物質界面は固体速度で動く接触波（contact wave、圧力と法線速度は連続で他の量が跳ぶ波）です。残り3つの波は通常のオイラー方程式の波そのものです。
+
+## 非貫通条件はどこから来るか
+
+界面波$\mathbf R_0$の固有ベクトルを保存変数$\mathbf Q=(\alpha,\alpha\rho,\alpha\rho u,\alpha\rho E,u_s)$で書き直して正規化すると、リーマン不変量が得られます。
+
+$$
+\frac{dq_3}{dq_2}=q_5 \quad\Longrightarrow\quad (\alpha\rho u)^+-(\alpha\rho u)^- = u_s\left[(\alpha\rho)^+-(\alpha\rho)^-\right]
+$$
+
+$q_2=\alpha\rho$、$q_3=\alpha\rho u$、$q_5=u_s$で、$^-$は固体側、$^+$は気体側です。$\alpha^-=0$を代入すると左辺の$^-$項はすべて消えます。残るのは$\rho^+u^+=u_s\rho^+$、すなわち$u^+=u_s$です。非貫通条件（non-penetration、壁の法線方向に流体が通り抜けない条件）がモデルの中から自動的に出てきます。著者らは同じ結論をDal Maso–LeFloch–Muratの一般化Rankine–Hugoniot条件からも導いています。その証明は直線経路を仮定しているので、直線経路を使う経路保存（path-conservative）スキームの根拠になります。
+
+ここで一つ見えてくることがあります。実際の計算ではゼロ除算を避けるため$\alpha^-=\varepsilon$を使います。すると上の式は次のようになります。
+
+$$
+u^+ = u_s + \frac{\varepsilon\,\rho^-}{(1-\varepsilon)\rho^+}\,(u^- - u_s)
+$$
+
+$\rho^-, u^-$は固体セル内に残る「幽霊気体」の状態です。この式は論文にはなく、上の不変量に$\alpha^-=\varepsilon$を代入して本記事で得たものです。幽霊気体が固体と一緒に動かなければ、壁速度の誤差は$\varepsilon$に比例します。下の実験の最後の表がこれを確かめます。
+
+## コード：1次経路保存RusanovでRP1–RP3を解く
+
+論文の表1の3条件をそのまま使います。領域は$[-1,1]$で、$x\le0$が固体（$\alpha=\varepsilon$）、$x>0$が気体（$\alpha=1-\varepsilon$）です。他の量は領域全体で一様です。流れは$\alpha$の跳びだけから生まれます。非保存項$\mathbf B\,\partial_x\mathbf Q$はセル境界ごとに直線経路に沿って3点ガウス積分で計算します。基準値は気体側の波関数$u+f(p^*)=u_s$を二分法で解いた厳密な$p^*$です。測定は界面のすぐ右$[x_w+0.05,\,x_w+0.15]$区間の中央値です。
+
+```python
+import numpy as np
+
+G = 1.4  # 理想気体の比熱比
+
+def wave_fn(p, rho, pk):
+    """Toroの右向き波関数 f(p): 衝撃波(p>pk) / 膨張波(p<=pk)"""
+    a = np.sqrt(G * pk / rho)
+    if p > pk:
+        A, B = 2 / ((G + 1) * rho), (G - 1) / (G + 1) * pk
+        return (p - pk) * np.sqrt(A / (p + B))
+    return 2 * a / (G - 1) * ((p / pk) ** ((G - 1) / (2 * G)) - 1)
+
+def piston_star(rho, u, p, us):
+    """ピストン速度usに合うp*: u + f(p*) = us を二分法で解く"""
+    lo, hi = 1e-10, 1e4
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if u + wave_fn(mid, rho, p) < us:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+def pressure(Q):
+    al, ar, aru, arE = Q[0], Q[1], Q[2], Q[3]
+    rho, u = ar / al, aru / ar
+    return (G - 1) * (arE / al - 0.5 * rho * u * u)
+
+def flux(Q, p):
+    al, ar, aru, arE = Q[0], Q[1], Q[2], Q[3]
+    u = aru / ar
+    return np.array([0 * al, aru, aru * u + al * p, u * (arE + al * p), 0 * al])
+
+def rbn_step(Q, dx, cfl=0.45):
+    """縮約BNモデルの1次経路保存Rusanov 1ステップ (直線経路, 3点ガウス)"""
+    p = pressure(Q)
+    u = Q[2] / Q[1]
+    a = np.sqrt(G * p * Q[0] / Q[1])
+    QL, QR = Q[:, :-1], Q[:, 1:]
+    s = np.maximum(np.abs(u[:-1]) + a[:-1], np.abs(u[1:]) + a[1:])
+    s = np.maximum(s, np.abs(Q[4, :-1]))
+    dt = cfl * dx / s.max()
+    F = 0.5 * (flux(QL, p[:-1]) + flux(QR, p[1:])) - 0.5 * s * (QR - QL)
+    # 非保存項 B(Q)dQ: 経路 Q(t)=QL+t(QR-QL) 上の3点ガウス積分
+    dal = QR[0] - QL[0]
+    BdQ = np.zeros_like(QL)
+    for t, w in ((0.5 - 0.5 * np.sqrt(0.6), 5 / 18), (0.5, 8 / 18), (0.5 + 0.5 * np.sqrt(0.6), 5 / 18)):
+        Qg = QL + t * (QR - QL)
+        pg, usg = pressure(Qg), Qg[4]
+        BdQ[0] += w * usg * dal
+        BdQ[2] += w * (-pg) * dal
+        BdQ[3] += w * (-pg * usg) * dal
+    Qn = Q.copy()
+    Qn[:, 1:-1] -= dt / dx * (F[:, 1:] - F[:, :-1] + 0.5 * (BdQ[:, 1:] + BdQ[:, :-1]))
+    return Qn, dt
+
+def run_case(rho, u, p, us, tend, N, eps):
+    x = -1 + (np.arange(N) + 0.5) * 2 / N
+    al = np.where(x <= 0, eps, 1 - eps)
+    E = p / ((G - 1) * rho) + 0.5 * u * u
+    Q = np.array([al, al * rho, al * rho * u, al * rho * E, us + 0 * x])
+    t, steps = 0.0, 0
+    while t < tend - 1e-12:
+        Qn, dt = rbn_step(Q, 2 / N)
+        if t + dt > tend:
+            Qn, dt = rbn_step(Q, 2 / N, cfl=0.45 * (tend - t) / dt)
+        Q, t, steps = Qn, t + dt, steps + 1
+    return x, Q, steps
+
+cases = {"RP1": (1.0, 0.0, 1.0, 1.0, 0.4),
+         "RP2": (1.0, 0.0, 1.0, -1.0, 0.4),
+         "RP3": (1.0, -1.0, 1.0, 3.0, 0.2)}
+
+print("case  p*_exact   Ms   u_gas@wall(N=200) u_gas@wall(N=800)  p*(N=800)  err_p%  steps")
+for name, (rho, u, p, us, tend) in cases.items():
+    ps = piston_star(rho, u, p, us)
+    row = []
+    for N in (200, 800):
+        x, Q, steps = run_case(rho, u, p, us, tend, N, 1e-3)
+        xi = us * tend                      # 界面位置
+        m = (x > xi + 0.05) & (x < xi + 0.15)  # 界面のすぐ右の気体区間
+        ug = np.median(Q[2, m] / Q[1, m])
+        pg = np.median(pressure(Q)[m])
+        row.append((ug, pg, steps))
+    Ms = np.sqrt((G+1)/(2*G)*ps/p+(G-1)/(2*G)) if ps > p else float("nan")
+    print(f"{name}  {ps:8.4f}  {Ms:5.2f}  {row[0][0]:16.4f}  {row[1][0]:16.4f}  {row[1][1]:9.4f}  {100*(row[1][1]-ps)/ps:6.2f}  {row[1][2]}")
+
+print("\nRP1 eps scan (N=400): eps  u_gas@wall  p*")
+for eps in (1e-1, 1e-2, 1e-3, 1e-4):
+    x, Q, _ = run_case(1.0, 0.0, 1.0, 1.0, 0.4, 400, eps)
+    m = (x > 0.45) & (x < 0.55)
+    print(f"  {eps:7.0e}  {np.median(Q[2,m]/Q[1,m]):8.4f}  {np.median(pressure(Q)[m]):7.4f}")
+```
+
+```text
+case  p*_exact   Ms   u_gas@wall(N=200) u_gas@wall(N=800)  p*(N=800)  err_p%  steps
+RP1    2.9266   1.63            0.9986            0.9991     2.9242   -0.08  858
+RP2    0.2736    nan           -0.9896           -0.9952     0.2754    0.68  707
+RP3   21.3033   4.29            3.0006            2.9987    21.2876   -0.07  1011
+
+RP1 eps scan (N=400): eps  u_gas@wall  p*
+    1e-01    0.8984   2.6642
+    1e-02    0.9899   2.9001
+    1e-03    0.9988   2.9234
+    1e-04    0.9997   2.9256
+```
+
+上のコードをブラウザで直接動かしてみましょう。同じスキームをTypeScriptに移植しており、格子数$N$と$\varepsilon$を変えられます。
+
+<ReducedBnPistonFvRace />
+
+既定値（RP1、$N=200$、$\varepsilon=10^{-3}$）で最後まで回すと、u_gas@wallは出力ブロックの0.9986付近で止まります。$\varepsilon$スライダーを$10^{-1}$に上げると、下のグラフの青線が点線$u_s$から約0.1下がります。
+
+## 表を読む：0.999、21.3、そして4.29
+
+$N=800$では3ケースとも、壁際の気体速度は固体速度と0.5%以内で一致します。$N=200$のRP2だけが1%ずれます。1次スキームの数値拡散が界面と膨張波の尾を一緒にぼかすためと考えられます。圧力はRP1とRP3で0.1%以内、RP2で0.7%以内で厳密解と一致します。
+
+RP3では気体が$-1$で向かってきて、固体が$+3$で押し込みます。相対速度4で$p^*=21.30$になります。静止気体基準の衝撃波マッハ数は$M_s=4.29$です。論文本文は「約5」と書いていますが、どの座標系での値か書かれておらず、差の原因は確認できませんでした。実験室座標の衝撃波速度4.08を初期音速1.183で割ると3.45なので、その定義でもありません。
+
+## εが壁速度を削る
+
+最後の表はRP1で$\varepsilon$だけを変えた結果です。壁速度の誤差$1-u^+$は0.102、0.010、0.0012、0.0003と下がります。$\varepsilon=10^{-1}$と$10^{-2}$ではほぼ$\varepsilon$そのもので、前節の式と同じ大きさです。$10^{-3}$以下では格子誤差が混ざり、比例関係がぼやけます。圧力$p^*$も$\varepsilon=10^{-1}$で2.66となり、厳密値2.93より9%低くなります。壁が気体を押す力が弱まるためです。
+
+実務上の意味はこうです。論文は$\varepsilon$を$10^{-3}$から$10^{-2}$に置きます。$10^{-2}$なら壁速度1%の誤差を受け入れることになります。界面を鋭くするために使う格子よりも、$\varepsilon$のほうが大きな誤差源になりえます。著者らはより小さな$\varepsilon$のためのフィルタリング手法を参考文献で挙げています。
+
+## この再現が扱っていないこと
+
+- 論文のADER-DG $N=3$、MOODリミタ、AMRは使っていません。界面の厚さは1次スキームの数値拡散で決まります。
+- 1次元だけを回しました。2次元の単一マッハ反射、くさび、鈍頭物体、回転円柱は再現していません。
+- 固体内の幽霊気体の状態は報告していません。前の式によれば、その状態が$\varepsilon$誤差の係数を決めます。
+- 数値の照合基準は厳密解であり、論文の図ではありません。論文の図の値は画像としてしか残っていません。
+
+同じBN系の界面条件は[一様状態と多相界面](/ja/posts/2026-10-31-pressure-based-bn-non-disturbance/)で、2物質の厳密リーマン解は[Stiffened gasの厳密リーマン解](/ja/posts/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/)で扱いました。
+
+## 拡散界面の固体コードを受け取ったら、界面横の3セルを見る
+
+1. 界面のすぐ外側の気体の法線速度は、固体速度と何%違うか。その差が$\varepsilon$と同程度なら、原因は格子ではなく$\alpha$の下限値です。
+2. 固体セル内の$\rho^-, u^-$はどこへ行くか。幽霊気体が固体と違う動きをすると、上の式の誤差係数が大きくなります。
+3. 非保存項をどの経路で積分しているか。証明は直線経路で成り立つので、別の経路なら同じ結論を期待する根拠はありません。
+
+**参考文献**：F. Kemm, E. Gaburro, F. Thein, M. Dumbser, "A simple diffuse interface approach for compressible flows around moving solids of arbitrary shape based on a reduced Baer–Nunziato model", *Computers & Fluids* 204 (2020) 104536。厳密解はE. F. Toro, *Riemann Solvers and Numerical Methods for Fluid Dynamics*, 3rd ed., Springer (2009) 第4章に従いました。
