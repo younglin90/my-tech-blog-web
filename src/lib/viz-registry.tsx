@@ -120,6 +120,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "InsulationMarchRace": lazyViz(() => import("@/components/post-viz/2026-11-24-critical-insulation-radius-cylinder/InsulationMarchRace").then((m) => ({ default: m.InsulationMarchRace }))),
   "InvolutionDriftTwinGrid": lazyViz(() => import("@/components/post-viz/2026-09-20-curl-involution-staggered-twophase/InvolutionDriftTwinGrid").then((m) => ({ default: m.InvolutionDriftTwinGrid }))),
   "JacobiRooflineClockRace": lazyViz(() => import("@/components/post-viz/2026-11-13-roofline-jacobi-gpu-bandwidth-bound/JacobiRooflineClockRace").then((m) => ({ default: m.JacobiRooflineClockRace }))),
+  "JetColumnBreakupLab": lazyViz(() => import("@/components/post-viz/2026-12-14-jet-in-crossflow-column-drag-breakup/JetColumnBreakupLab").then((m) => ({ default: m.JetColumnBreakupLab }))),
+  "JicTrajectoryRk4Race": lazyViz(() => import("@/components/post-viz/2026-12-14-jet-in-crossflow-column-drag-breakup/JicTrajectoryRk4Race").then((m) => ({ default: m.JicTrajectoryRk4Race }))),
   "KelvinWedgeDepthDial": lazyViz(() => import("@/components/post-viz/2026-09-24-kelvin-wake-angle-depth-froude/KelvinWedgeDepthDial").then((m) => ({ default: m.KelvinWedgeDepthDial }))),
   "KernelWobbleLab": lazyViz(() => import("@/components/post-viz/2026-08-03-immersed-boundary-direct-forcing-delta-kernel/KernelWobbleLab").then((m) => ({ default: m.KernelWobbleLab }))),
   "KineticShearMolecules": lazyViz(() => import("@/components/post-viz/2026-05-14-viscosity-kinetic-origin-transport-analogy/KineticShearMolecules").then((m) => ({ default: m.KineticShearMolecules }))),
