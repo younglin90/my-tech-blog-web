@@ -96,11 +96,6 @@ export default async function CalculatorPage({ params }: Props) {
     isPartOf: { '@id': WEBSITE_ID },
     publisher: { '@id': ORG_ID },
     author: { '@id': PERSON_ID },
-    offers: {
-      '@type': 'Offer',
-      price: '0',
-      priceCurrency: 'USD',
-    },
   }
 
   // BreadcrumbList는 최상위 노드여야 Google이 브레드크럼 리치 결과로 인식한다.

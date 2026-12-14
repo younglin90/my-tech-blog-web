@@ -63,7 +63,11 @@ const COPY: Record<Locale, Copy> = {
       },
     ],
     choicesTitle: '설정과 제공자 정책',
-    choices: [],
+    choices: [
+          { label: 'Google Ads Settings', href: 'https://adssettings.google.com/' },
+          { label: 'AboutAds.info', href: 'https://www.aboutads.info/' },
+          { label: 'How Google uses cookies', href: 'https://policies.google.com/technologies/cookies' },
+        ],
     contact: '문의 · GitHub @younglin90',
     back: '블로그로 돌아가기',
   },
@@ -108,7 +112,11 @@ const COPY: Record<Locale, Copy> = {
       },
     ],
     choicesTitle: 'Controls and provider policies',
-    choices: [],
+    choices: [
+          { label: 'Google Ads Settings', href: 'https://adssettings.google.com/' },
+          { label: 'AboutAds.info', href: 'https://www.aboutads.info/' },
+          { label: 'How Google uses cookies', href: 'https://policies.google.com/technologies/cookies' },
+        ],
     contact: 'Contact · GitHub @younglin90',
     back: 'Back to the blog',
   },
@@ -126,7 +134,11 @@ const COPY: Record<Locale, Copy> = {
       { title: '5. 利用者の選択', body: ['Google広告設定でパーソナライズ広告を無効にできます。同意メッセージでは「同意しない」または「オプションを管理」を選べます。ブラウザでCookieやサイトデータを削除すると閲覧設定も初期化される場合があります。'] },
       { title: '6. 児童、変更、問い合わせ', body: ['本サイトは児童向けではなく、児童の個人情報を意図的に収集しません。サービスや法的要件の変更時は本ページと施行日を更新します。問い合わせは下記GitHubプロフィールへお送りください。本案内は一般情報であり個別の法律助言ではありません。'] },
     ],
-    choicesTitle: '設定と提供者のポリシー', choices: [], contact: '問い合わせ · GitHub @younglin90', back: 'ブログに戻る',
+    choicesTitle: '設定と提供者のポリシー', choices: [
+          { label: 'Google Ads Settings', href: 'https://adssettings.google.com/' },
+          { label: 'AboutAds.info', href: 'https://www.aboutads.info/' },
+          { label: 'How Google uses cookies', href: 'https://policies.google.com/technologies/cookies' },
+        ], contact: '問い合わせ · GitHub @younglin90', back: 'ブログに戻る',
   },
   zh: {
     eyebrow: 'PRIVACY & COOKIES',
@@ -142,7 +154,11 @@ const COPY: Record<Locale, Copy> = {
       { title: '5. 你的选择', body: ['你可在 Google 广告设置中关闭个性化广告；看到同意消息时可选择“不同意”或“管理选项”。也可在浏览器中阻止或删除 Cookie 与站点数据，但阅读偏好可能被重置。'] },
       { title: '6. 儿童、更新与联系', body: ['本站并非面向儿童，也不会故意收集儿童个人信息。服务或法律要求变化时会更新本声明及生效日期。隐私问题请通过下方 GitHub 主页联系。本声明仅为一般信息，不构成个别法律意见。'] },
     ],
-    choicesTitle: '设置与服务商政策', choices: [], contact: '联系 · GitHub @younglin90', back: '返回博客',
+    choicesTitle: '设置与服务商政策', choices: [
+          { label: 'Google Ads Settings', href: 'https://adssettings.google.com/' },
+          { label: 'AboutAds.info', href: 'https://www.aboutads.info/' },
+          { label: 'How Google uses cookies', href: 'https://policies.google.com/technologies/cookies' },
+        ], contact: '联系 · GitHub @younglin90', back: '返回博客',
   },
   es: {
     eyebrow: 'PRIVACY & COOKIES',
@@ -158,7 +174,11 @@ const COPY: Record<Locale, Copy> = {
       { title: '5. Tus opciones', body: ['Puedes desactivar la publicidad personalizada en Configuración de anuncios de Google. Cuando aparezca el mensaje de consentimiento, elige “No consentir” o “Administrar opciones”. También puedes bloquear o eliminar cookies y datos del sitio en el navegador; esto puede restablecer tus preferencias.'] },
       { title: '6. Menores, cambios y contacto', body: ['El sitio no está diseñado para menores ni recopila deliberadamente sus datos personales. Este aviso y su fecha se actualizarán si cambian los servicios o requisitos legales. Envía consultas mediante el perfil de GitHub indicado abajo. Es información general, no asesoramiento jurídico individual.'] },
     ],
-    choicesTitle: 'Controles y políticas de proveedores', choices: [], contact: 'Contacto · GitHub @younglin90', back: 'Volver al blog',
+    choicesTitle: 'Controles y políticas de proveedores', choices: [
+          { label: 'Google Ads Settings', href: 'https://adssettings.google.com/' },
+          { label: 'AboutAds.info', href: 'https://www.aboutads.info/' },
+          { label: 'How Google uses cookies', href: 'https://policies.google.com/technologies/cookies' },
+        ], contact: 'Contacto · GitHub @younglin90', back: 'Volver al blog',
   },
 }
 

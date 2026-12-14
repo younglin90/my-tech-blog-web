@@ -334,7 +334,9 @@ export default async function PostPage({ params }: PostProps) {
       })()}
 
       <div className="mb-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b pb-5 text-xs" style={{ color: 'var(--text-faint)', borderColor: 'var(--border-soft)' }}>
-        <time className="tabular" dateTime={post.date}>{format(parseISO(post.date), 'yyyy.MM.dd')}</time>
+        <Link href={`/${loc}/about/`} className="link-hover-text-accent" style={{ color: 'var(--text-muted)' }}>유영린 (Younglin Yoo)</Link>
+        <span aria-hidden="true">·</span>
+        <span>{t(loc, 'post.publishedOn')} <time className="tabular" dateTime={post.date}>{format(parseISO(post.date), 'yyyy.MM.dd')}</time></span>
         {updatedRaw && updatedRaw !== post.date && (
           <span title={t(loc, 'post.updated')}>
             ({t(loc, 'post.updated')} <span className="tabular">{format(parseISO(updatedRaw), 'yyyy.MM.dd')}</span>)
