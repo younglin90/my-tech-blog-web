@@ -8,7 +8,7 @@
  *
  * NEXT_PUBLIC_ADSENSE_CLIENT 가 없으면 현재 소유자의 게시자 ID를 사용한다.
  */
-import { writeFileSync, existsSync } from 'node:fs'
+import { writeFileSync, existsSync, readFileSync } from 'node:fs'
 
 const client =
   process.env.NEXT_PUBLIC_ADSENSE_CLIENT ?? 'ca-pub-8224726790382223'
@@ -24,5 +24,13 @@ if (!/^pub-\d+$/.test(pub)) {
   process.exit(1)
 }
 
-writeFileSync('out/ads.txt', `google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`)
+const record = `google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`
+// public/ads.txt가 정적 원본이다. 빌드 명령이 next build만 실행돼도 배포되도록
+// 저장소에 직접 두고, 여기서는 두 파일이 어긋나지 않는지만 검증한다.
+const staticRecord = existsSync('public/ads.txt') ? readFileSync('public/ads.txt', 'utf8') : ''
+if (staticRecord !== record) {
+  console.error('ads.txt: public/ads.txt가 게시자 ID와 일치하지 않는다')
+  process.exit(1)
+}
+writeFileSync('out/ads.txt', record)
 console.log(`✅ ads.txt: google.com, ${pub}, DIRECT`)

@@ -139,8 +139,9 @@ export async function generateMetadata({ params }: PostProps): Promise<Metadata>
     // ko 제목 중앙값이 42자라 접미사까지 붙으면 100%가 SERP에서 잘린다.
     title: { absolute: post.title },
     description: seo,
-    // 본문이 빈약한 글과 ko 원문을 그대로 내보내는 fallback 페이지는 색인에서 뺀다.
-    ...(post.noindex || found.isFallback ? { robots: { index: false, follow: true } } : {}),
+    // 개념 노트(editorialOnly, 짧은 편집 노트)와 ko 원문 fallback 페이지는 색인에서 뺀다.
+    // 페이지는 그대로 공개하되, 색인 대상은 실행 증거가 있는 기술 글로 좁힌다.
+    ...(post.noindex || post.editorialOnly || found.isFallback ? { robots: { index: false, follow: true } } : {}),
     keywords: post.tags ?? [],
     alternates: {
       canonical: `${SITE_URL}/${locale}/posts/${slug}/`,

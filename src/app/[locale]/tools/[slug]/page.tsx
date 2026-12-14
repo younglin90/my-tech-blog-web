@@ -6,6 +6,7 @@ import { CALCULATORS, getCategoryLabel } from '@/lib/calculators'
 import { CALCULATOR_COMPONENTS } from '@/components/calculators'
 import { ToolFormula } from '@/components/ToolFormula'
 import { ToolInsightPanel } from '@/components/ToolInsightPanel'
+import { ToolGuide } from '@/components/ToolGuide'
 import { ToolViewTracker } from '@/components/ToolViewTracker'
 import { CfdReviewCallout } from '@/components/CfdReviewCallout'
 import { SITE_URL } from '@/lib/site'
@@ -137,6 +138,7 @@ export default async function CalculatorPage({ params }: Props) {
           <ToolFormula formula={meta.formula} label={t(loc, 'tools.formula')} renderedLabel={t(loc, 'tools.rendered')} asciiLabel={t(loc, 'tools.ascii')} />
 
           <Component />
+          <ToolGuide meta={meta} locale={loc} />
 
           <div className="mt-8 flex flex-wrap gap-2">
             {meta.tags.map((tag) => (

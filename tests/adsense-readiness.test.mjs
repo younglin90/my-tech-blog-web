@@ -292,3 +292,21 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     }
   })
 }
+
+test('ads.txt is a committed static asset, not only a build artifact', () => {
+  assert.match(read('public/ads.txt'), /^google\.com, pub-\d{16}, DIRECT, f08c47fec0942fa0\s*$/)
+  assert.match(read('scripts/write-ads-txt.mjs'), /public\/ads\.txt/)
+})
+
+test('concept notes stay public but leave the index to technical articles', () => {
+  assert.match(read('src/app/[locale]/posts/[slug]/page.tsx'), /post\.noindex \|\| post\.editorialOnly/)
+  assert.match(read('src/app/sitemap.ts'), /post\?\.noindex \|\| post\?\.editorialOnly/)
+})
+
+test('tool pages carry interpretation guidance, not only a calculator', () => {
+  assert.match(read('src/app/[locale]/tools/[slug]/page.tsx'), /<ToolGuide meta=\{meta\} locale=\{loc\} \/>/)
+  const guide = read('src/components/ToolGuide.tsx')
+  for (const category of ['compressible','internal-flow','aerodynamics','turbomachinery','porous-rheology','dimensionless','turbulence','heat-transfer','reacting-flow','multiphase','numerics']) {
+    assert.ok(guide.includes(category), category)
+  }
+})
