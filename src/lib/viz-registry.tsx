@@ -59,6 +59,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "CharacteristicConeXT": lazyViz(() => import("@/components/post-viz/2026-07-24-euler-characteristics-sound-waves/CharacteristicConeXT").then((m) => ({ default: m.CharacteristicConeXT }))),
   "CheckerboardRhieChow": lazyViz(() => import("@/components/post-viz/2026-07-22-simple-pressure-velocity-coupling-rhie-chow/CheckerboardRhieChow").then((m) => ({ default: m.CheckerboardRhieChow }))),
   "ClosureCaptureLoopLab": lazyViz(() => import("@/components/post-viz/2026-11-23-closure-late-binding-heater-sources/ClosureCaptureLoopLab").then((m) => ({ default: m.ClosureCaptureLoopLab }))),
+  "ColumnBucklingInverseIterationRace": lazyViz(() => import("@/components/post-viz/2026-12-15-column-effective-length-fem-inverse-iteration/ColumnBucklingInverseIterationRace").then((m) => ({ default: m.ColumnBucklingInverseIterationRace }))),
+  "ColumnEffectiveLengthLab": lazyViz(() => import("@/components/post-viz/2026-12-15-column-effective-length-fem-inverse-iteration/ColumnEffectiveLengthLab").then((m) => ({ default: m.ColumnEffectiveLengthLab }))),
   "ColumnMajorStrideWalkLab": lazyViz(() => import("@/components/post-viz/2026-11-18-column-major-loop-order-cache-set-conflict/ColumnMajorStrideWalkLab").then((m) => ({ default: m.ColumnMajorStrideWalkLab }))),
   "ComplexCylinderFlow2D": lazyViz(() => import("@/components/post-viz/2026-05-21-complex-potential-cylinder-dalembert/ComplexCylinderFlow2D").then((m) => ({ default: m.ComplexCylinderFlow2D }))),
   "ConstitutiveSkewEnergyBench": lazyViz(() => import("@/components/post-viz/2026-08-17-curvilinear-constitutive-tensor-transform/ConstitutiveSkewEnergyBench").then((m) => ({ default: m.ConstitutiveSkewEnergyBench }))),
