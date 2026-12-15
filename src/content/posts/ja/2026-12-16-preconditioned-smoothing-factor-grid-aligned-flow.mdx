@@ -1,0 +1,180 @@
+---
+title: "低マッハ前処理は格子に沿った流れを直せない：2次元平滑化係数μで見るWeiss–Smith"
+date: 2026-12-16
+description: "2次元フーリエモード走査でWeiss–Smith前処理の平滑化係数を測り、マッハ数・流れの角度・カットオフεが反復回数をどう変えるかを比べます。"
+tags: ["Smoothing-Factor", "Preconditioning", "Low-Mach", "Multigrid", "Numerical-Analysis"]
+locale: ja
+slug: 2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow
+takeaway: "M = 0.01では前処理により高周波誤差の減衰に必要な反復が2460回から36.5回に減ります。しかし流れが格子線と平行だと平滑化係数はちょうど1になり、前処理では回復しません。"
+draft: false
+---
+import { PrecondModeDampingLab } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/PrecondModeDampingLab'
+import { SmoothingFactorScanRace } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/SmoothingFactorScanRace'
+
+## マッハ数は直ったが、角度が残った
+
+低マッハ前処理を入れると、収束はマッハ数に依存しなくなります。1次元の実験ではその通りでした。ところが2次元では、同じ前処理がある種の誤差をまったく減らせません。流れが格子線とちょうど平行なときです。本記事では、著者の2018年のノートに名前だけ書かれた前処理の系統を整理します。そして2次元フーリエ解析で平滑化係数（smoothing factor、高周波誤差が1回の反復で減る最悪の比率）を直接測ります。読み終えると、前処理が直すものと直さないものを数字で区別できます。
+
+1次元の固有値比とカットオフ速度は[Weiss–Smith固有値比の記事](/ja/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/)で扱いました。本記事はその結果を前提に、2次元の方向効果だけを見ます。
+
+## ノートの6つの名前を1つの表に
+
+元のノートには著者名が6つあるだけです。Weiss & Smith、Choi & Merkle、Turkel、Lee & van Leer、Lee、Jorgenson & Pletcherです。Choi & Merkleの横に「idealに特化」というメモが1つ付いています。下の表はノートのリストを比較軸でまとめ直したものです。各手法の詳細は原論文で確認する必要があります。ここでは本記事の実験につながる性質だけを書きます。
+
+| 系統 | 何を変えるか | 本記事の実験では |
+|---|---|---|
+| Turkel / Weiss–Smith | 圧力の時間微分の係数を $\varepsilon = U_r^2/c^2$ に縮める | $P=\mathrm{diag}(\varepsilon,1,1)$ で実装 |
+| Choi & Merkle | 同じ発想。ノートのメモでは理想気体前提 | 対称化変数では同じ形とみなす |
+| Lee & van Leer, Lee | 全方向の波速分布を最適化する非対角行列 | 実装していない |
+| Jorgenson & Pletcher | ノートに名前のみ | 扱わない |
+
+要点は1行目です。対角型の前処理は音響波の速度だけを変えます。対流で運ばれる渦度・エントロピー波の速度は $u_n$ のままです。この事実が後で格子整列の問題につながります。
+
+## 1つの誤差モードが減っていく様子
+
+平滑化係数を測る前に、誤差モードを1つ追ってみましょう。格子上の誤差をフーリエモード $e^{i(k_x i + k_y j)}$ に分けると、擬似時間の1ステップはそのモードに増幅行列 $G$ を掛けることになります。下のシミュレーションで実際に操作してみましょう。
+
+<PrecondModeDampingLab />
+
+既定値は流れの角度0°、モード $(k_x,k_y)=(0,\pi)$ です。前処理側でも誤差はまったく減りません。流れを10°回すか $k_x$ を変えると、青い線が下がり始めます。
+
+## 解析モデル：1次風上＋陽的擬似時間
+
+線形化した2次元オイラー方程式を対称化変数 $q=(p'/\rho c,\,u,\,v)$ で書きます。エントロピーの式は渦度と同じ速度で対流するので省きました。前処理付きの半離散式は次の通りです。
+
+$$
+\frac{\partial q}{\partial \tau} = -P\left(A\,\delta_x q + B\,\delta_y q\right) + \tfrac12\left(|PA|\,\delta_x^2 q + |PB|\,\delta_y^2 q\right)
+$$
+
+$P$ は前処理行列、$A,B$ は $x,y$ 方向のヤコビアン、$|PA|$ は固有値の絶対値で作る風上散逸行列です。フーリエ記号を代入すると増幅行列が得られます。
+
+$$
+G(k_x,k_y) = I - \Delta\tau\left[i\sin k_x\,PA + (1-\cos k_x)|PA| + i\sin k_y\,PB + (1-\cos k_y)|PB|\right]
+$$
+
+$\Delta\tau = \mathrm{CFL}/(\rho(PA)+\rho(PB))$、$\Delta x=\Delta y=1$ です。平滑化係数は高周波モード（$\max(|k_x|,|k_y|)\ge\pi/2$）における $G$ のスペクトル半径の最大値です。
+
+$$
+\mu = \max_{\max(|k_x|,|k_y|)\ge \pi/2} \rho\big(G(k_x,k_y)\big)
+$$
+
+マルチグリッド（粗い格子に低周波誤差を渡す加速法）では、平滑化子が受け持つのは高周波だけです。そのため $\mu$ が平滑化子の性能指標になります。高周波誤差を $10^{-3}$ まで減らす反復回数は $n=\ln 10^{-3}/\ln\mu$ で換算しました。
+
+## コード：64×64のモードをすべて走査する
+
+```python
+import numpy as np
+
+def precond_blocks(M, ang_deg, eps_min, use_pc, c=1.0):
+    """方向別ヤコビアン（対称化変数 p', u, v）と前処理 P=diag(eps,1,1)。"""
+    a = np.radians(ang_deg)
+    u, v = M * c * np.cos(a), M * c * np.sin(a)
+    eps = min(1.0, max(M * M, eps_min)) if use_pc else 1.0
+    P = np.diag([eps, 1.0, 1.0])
+    A = np.array([[u, c, 0], [c, u, 0], [0, 0, u]])
+    B = np.array([[v, 0, c], [0, v, 0], [c, 0, v]])
+    return P @ A, P @ B, eps
+
+def abs_mat(K):
+    lam, R = np.linalg.eig(K)
+    return (R @ np.diag(np.abs(lam)) @ np.linalg.inv(R)).real
+
+def smoothing_factor(M, ang_deg, eps_min=0.0, use_pc=True, cfl=0.8, n=64):
+    PA, PB, eps = precond_blocks(M, ang_deg, eps_min, use_pc)
+    aA, aB = abs_mat(PA), abs_mat(PB)
+    rA = np.max(np.abs(np.linalg.eigvals(PA)))
+    rB = np.max(np.abs(np.linalg.eigvals(PB)))
+    dtau = cfl / (rA + rB)                       # 局所擬似時間刻み (dx=dy=1)
+    k = np.linspace(-np.pi, np.pi, n, endpoint=False)
+    mu_hf, mu_all = 0.0, 0.0
+    I = np.eye(3)
+    for kx in k:
+        for ky in k:
+            if kx == 0 and ky == 0:
+                continue
+            S = (1j*np.sin(kx)*PA + (1-np.cos(kx))*aA
+                 + 1j*np.sin(ky)*PB + (1-np.cos(ky))*aB)
+            r = np.max(np.abs(np.linalg.eigvals(I - dtau*S)))
+            mu_all = max(mu_all, r)
+            if max(abs(kx), abs(ky)) >= np.pi/2:  # 高周波モードのみ = 平滑化係数
+                mu_hf = max(mu_hf, r)
+    return mu_hf, mu_all
+
+def iters(mu, drop=1e-3):
+    return np.inf if mu >= 1 - 1e-12 else np.log(drop)/np.log(mu)
+
+print("flow angle 45 deg, CFL 0.8, 64x64 modes")
+print(f"{'M':>7} | {'mu(none)':>9} {'n(none)':>8} | {'mu(WS)':>7} {'n(WS)':>6} | max|G| all")
+for M in [0.5, 0.1, 0.01, 0.001]:
+    m0, a0 = smoothing_factor(M, 45, use_pc=False)
+    m1, a1 = smoothing_factor(M, 45, use_pc=True)
+    print(f"{M:7.3f} | {m0:9.5f} {iters(m0):8.0f} | {m1:7.4f} {iters(m1):6.1f} | {max(a0,a1):.6f}")
+
+print("\nM = 0.01, preconditioned (eps = M^2): flow angle sweep")
+for ang in [0, 1, 5, 15, 30, 45]:
+    m1, _ = smoothing_factor(0.01, ang)
+    print(f"angle {ang:4.0f} deg  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+
+print("\nM = 0.01, angle 45: cutoff eps_min (Ur floor)")
+for em in [0.0, 1e-3, 1e-2, 1e-1]:
+    m1, _ = smoothing_factor(0.01, 45, eps_min=em)
+    print(f"eps_min {em:7.0e}  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+```
+
+```text
+flow angle 45 deg, CFL 0.8, 64x64 modes
+      M |  mu(none)  n(none) |  mu(WS)  n(WS) | max|G| all
+  0.500 |   0.90159       67 |  0.8556   44.3 | 0.999549
+  0.100 |   0.97394      262 |  0.8278   36.6 | 0.999876
+  0.010 |   0.99720     2460 |  0.8276   36.5 | 0.999987
+  0.001 |   0.99972    24440 |  0.8276   36.5 | 0.999999
+
+M = 0.01, preconditioned (eps = M^2): flow angle sweep
+angle    0 deg  mu = 1.0000  n =     inf
+angle    1 deg  mu = 0.9947  n =  1299.6
+angle    5 deg  mu = 0.9741  n =   263.6
+angle   15 deg  mu = 0.9273  n =    91.5
+angle   30 deg  mu = 0.8709  n =    50.0
+angle   45 deg  mu = 0.8276  n =    36.5
+
+M = 0.01, angle 45: cutoff eps_min (Ur floor)
+eps_min   0e+00  mu = 0.8276  n =    36.5
+eps_min   1e-03  mu = 0.9235  n =    86.8
+eps_min   1e-02  mu = 0.9731  n =   253.2
+eps_min   1e-01  mu = 0.9912  n =   781.9
+```
+
+上のコードをブラウザで直接動かしてみましょう。下のシミュレーションは同じ64×64のモード格子を1行ずつ走査し、2つの場合の $\rho(G)$ マップを同時に埋めていきます。
+
+<SmoothingFactorScanRace />
+
+既定値（M = 0.01、45°、CFL 0.8）で走査が終わると、μは0.99720と0.8276になり、表の3行目と一致します。角度を0°に下げると、右のマップの $k_x=0$ の縦列が黄色のまま残ります。カットオフのスライダーを上げると、青い線が赤い線に近づきます。
+
+## 表の読み方：2460、36.5、そして無限大
+
+最初のブロックはマッハ数の効果です。前処理がないと $1-\mu$ はマッハ数に比例します。M = 0.01で0.0028、M = 0.001で0.00028です。対流モードの減衰は $|u|\Delta\tau$ に比例しますが、$\Delta\tau$ は音速で決まるからです。そのため反復回数は2460回から24440回へと10倍ずつ増えます。前処理を入れると、M ≤ 0.1でμは0.828付近に固定されます。反復回数は36.5回で、約67分の1になりました。
+
+最後の列は全モードでの最大 $|G|$ です。すべて1未満なので、CFL 0.8でこのスキームは安定です。高周波のμが1に近いのは不安定ではなく、減衰が遅いということです。
+
+2つ目のブロックが本記事の要点です。同じ前処理、同じマッハ数で、流れの角度だけを45°から0°に変えました。μは0.8276からちょうど1.0000になりました。5°でも反復回数は263.6回で、前処理なしのM = 0.1の場合（262回）と同程度です。
+
+3つ目のブロックはカットオフです。$\varepsilon_{\min}=10^{-2}$ は、基準速度を局所流速の10倍に置くことと同じです。反復回数は253.2回に増えました。カットオフの代償は平滑化係数にもそのまま表れます。音響波の硬さを前処理ではなく時間積分で扱う別の道は、[半陰的モデルと音響波の記事](/ja/posts/2026-12-06-all-mach-semi-implicit-acoustic-damping/)にまとめました。
+
+## なぜ0°では1になるのか
+
+モード $(k_x,k_y)=(0,\pi)$ を見てみましょう。誤差は $y$ 方向にだけ1セルごとに符号が反転する縞模様です。流れが $x$ 方向なら $v=0$ です。$x$ 方向の項は $k_x=0$ なので消えます。$y$ 方向の散逸行列 $|PB|$ で、$u$ 成分の対角項は $|v|=0$ です。そのため $u$ 成分の縞（せん断層のような渦度誤差）は $G$ の固有値1をそのまま受け取ります。
+
+前処理行列が変えるのは $p'$ の行だけです。音響波の速度は $c$ から $\sqrt{\varepsilon}c$ 程度に下がります。しかし渦度モードの速度 $u_n$ には手が届きません。流れに垂直な方向の $u_n$ はゼロです。このゼロはマッハ数の問題ではなく、幾何の問題です。
+
+実際の計算では、このモードは流出境界から抜けて最終的に消えます。ただしその速さは境界までの距離と流速で決まります。境界層のように流れが格子線と平行な領域が広いと、マルチグリッドの収束が鈍くなる理由になります。マルチグリッドの文献では、これをセミコースニング（一方向だけ格子を粗くする方法）やライン陰的平滑化で扱います。本記事ではそれらの処方を実装も測定もしていません。
+
+## この計算が扱わないこと
+
+- 1次風上、1段の陽的擬似時間、周期境界での線形解析です。多段Runge–Kuttaや高次再構成ではμの値が変わります。
+- エントロピーの式は省きました。渦度と同じ速度で対流するので結論は変わりませんが、4×4で計算し直してはいません。
+- Lee & van Leer系の最適前処理は実装していません。対角型と比べた数値は本記事にありません。
+- 実際のCFDソルバーの実行結果ではありません。反復回数は $\ln 10^{-3}/\ln\mu$ で換算した高周波誤差減衰の推定値です。
+
+## 収束ログが平らなときは、まず流れの角度を見る
+
+前処理を入れても残差がどこかで停滞すると、まずマッハ数を疑いがちです。この実験は、先に別の問いを立てるよう促します。残差の大きいセルで、流れは格子線と何度をなしているか。その角度が5°以内なら、μは前処理なしのM = 0.1と同程度まで悪化します。その領域では前処理よりも、ライン陰的平滑化やセミコースニングを検討するのが筋です。

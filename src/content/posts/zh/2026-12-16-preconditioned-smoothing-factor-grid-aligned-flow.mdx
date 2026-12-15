@@ -1,0 +1,180 @@
+---
+title: "低马赫预处理修不好与网格对齐的流动：用二维光滑因子μ审视Weiss–Smith"
+date: 2026-12-16
+description: "用二维傅里叶模态扫描测量Weiss–Smith预处理的光滑因子，比较马赫数、流动角度与截断值ε如何改变迭代次数。"
+tags: ["Smoothing-Factor", "Preconditioning", "Low-Mach", "Multigrid", "Numerical-Analysis"]
+locale: zh
+slug: 2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow
+takeaway: "在M = 0.01时，预处理把衰减高频误差所需的迭代从2460次降到36.5次。但当流动与网格线平行时，光滑因子恰好等于1，预处理无法挽回。"
+draft: false
+---
+import { PrecondModeDampingLab } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/PrecondModeDampingLab'
+import { SmoothingFactorScanRace } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/SmoothingFactorScanRace'
+
+## 马赫数问题解决了，角度问题还在
+
+打开低马赫预处理后，收束速度就不再依赖马赫数。在一维实验中，这个说法成立。但到了二维，同样的预处理对某类误差完全无效。那就是流动恰好与网格线平行的时候。本文整理作者2018年笔记中只列了名字的几类预处理方法。然后用二维傅里叶分析直接测量光滑因子（smoothing factor，高频误差每次迭代缩小的最坏比例）。读完后，你可以用数字区分预处理能修好什么、修不好什么。
+
+一维的特征值比与截断速度已在[Weiss–Smith特征值比一文](/zh/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/)中讨论过。本文以那些结果为前提，只看二维的方向效应。
+
+## 把笔记中的六个名字放进一张表
+
+原始笔记里只有六个作者名：Weiss & Smith、Choi & Merkle、Turkel、Lee & van Leer、Lee、Jorgenson & Pletcher。Choi & Merkle旁边有一条备注："专门针对理想气体"。下表按比较维度重新整理了这份清单。各方法的细节应以原论文为准。这里只写与本文实验相关的特性。
+
+| 类别 | 改变了什么 | 在本文实验中 |
+|---|---|---|
+| Turkel / Weiss–Smith | 把压力时间导数前的系数缩为 $\varepsilon = U_r^2/c^2$ | 以 $P=\mathrm{diag}(\varepsilon,1,1)$ 实现 |
+| Choi & Merkle | 同样的思路，笔记备注为理想气体前提 | 在对称化变量下视为同一形式 |
+| Lee & van Leer, Lee | 优化所有方向波速分布的非对角矩阵 | 未实现 |
+| Jorgenson & Pletcher | 笔记中只有名字 | 不讨论 |
+
+关键在第一行。对角型预处理只改变声波速度。随对流输运的涡量波和熵波，速度仍是 $u_n$。这一事实在后面引出了网格对齐问题。
+
+## 观察单个误差模态的衰减
+
+测量光滑因子之前，先追踪一个误差模态。把网格上的误差分解为傅里叶模态 $e^{i(k_x i + k_y j)}$，伪时间的一步就等于给该模态乘上放大矩阵 $G$。请在下面的模拟中亲自操作。
+
+<PrecondModeDampingLab />
+
+默认值是流动角度0°、模态 $(k_x,k_y)=(0,\pi)$。即使在预处理一侧，误差也完全不减。只要把流动转10°或改变 $k_x$，蓝线就开始下降。
+
+## 分析模型：一阶迎风＋显式伪时间
+
+将线性化的二维欧拉方程写成对称化变量 $q=(p'/\rho c,\,u,\,v)$ 的形式。熵方程与涡量以相同速度对流，故省略。预处理后的半离散方程如下。
+
+$$
+\frac{\partial q}{\partial \tau} = -P\left(A\,\delta_x q + B\,\delta_y q\right) + \tfrac12\left(|PA|\,\delta_x^2 q + |PB|\,\delta_y^2 q\right)
+$$
+
+$P$ 为预处理矩阵，$A,B$ 为 $x,y$ 方向的雅可比矩阵，$|PA|$ 是由特征值绝对值构成的迎风耗散矩阵。代入傅里叶符号即得放大矩阵。
+
+$$
+G(k_x,k_y) = I - \Delta\tau\left[i\sin k_x\,PA + (1-\cos k_x)|PA| + i\sin k_y\,PB + (1-\cos k_y)|PB|\right]
+$$
+
+其中 $\Delta\tau = \mathrm{CFL}/(\rho(PA)+\rho(PB))$，$\Delta x=\Delta y=1$。光滑因子是高频模态（$\max(|k_x|,|k_y|)\ge\pi/2$）上 $G$ 的谱半径最大值。
+
+$$
+\mu = \max_{\max(|k_x|,|k_y|)\ge \pi/2} \rho\big(G(k_x,k_y)\big)
+$$
+
+在多重网格（把低频误差交给粗网格处理的加速方法）中，光滑器只负责高频部分。因此 $\mu$ 就是光滑器的性能指标。把高频误差降低到 $10^{-3}$ 所需的迭代次数按 $n=\ln 10^{-3}/\ln\mu$ 换算。
+
+## 代码：扫描全部64×64个模态
+
+```python
+import numpy as np
+
+def precond_blocks(M, ang_deg, eps_min, use_pc, c=1.0):
+    """各方向雅可比矩阵（对称化变量 p', u, v）与预处理 P=diag(eps,1,1)。"""
+    a = np.radians(ang_deg)
+    u, v = M * c * np.cos(a), M * c * np.sin(a)
+    eps = min(1.0, max(M * M, eps_min)) if use_pc else 1.0
+    P = np.diag([eps, 1.0, 1.0])
+    A = np.array([[u, c, 0], [c, u, 0], [0, 0, u]])
+    B = np.array([[v, 0, c], [0, v, 0], [c, 0, v]])
+    return P @ A, P @ B, eps
+
+def abs_mat(K):
+    lam, R = np.linalg.eig(K)
+    return (R @ np.diag(np.abs(lam)) @ np.linalg.inv(R)).real
+
+def smoothing_factor(M, ang_deg, eps_min=0.0, use_pc=True, cfl=0.8, n=64):
+    PA, PB, eps = precond_blocks(M, ang_deg, eps_min, use_pc)
+    aA, aB = abs_mat(PA), abs_mat(PB)
+    rA = np.max(np.abs(np.linalg.eigvals(PA)))
+    rB = np.max(np.abs(np.linalg.eigvals(PB)))
+    dtau = cfl / (rA + rB)                       # 局部伪时间步长 (dx=dy=1)
+    k = np.linspace(-np.pi, np.pi, n, endpoint=False)
+    mu_hf, mu_all = 0.0, 0.0
+    I = np.eye(3)
+    for kx in k:
+        for ky in k:
+            if kx == 0 and ky == 0:
+                continue
+            S = (1j*np.sin(kx)*PA + (1-np.cos(kx))*aA
+                 + 1j*np.sin(ky)*PB + (1-np.cos(ky))*aB)
+            r = np.max(np.abs(np.linalg.eigvals(I - dtau*S)))
+            mu_all = max(mu_all, r)
+            if max(abs(kx), abs(ky)) >= np.pi/2:  # 仅高频模态 = 光滑因子
+                mu_hf = max(mu_hf, r)
+    return mu_hf, mu_all
+
+def iters(mu, drop=1e-3):
+    return np.inf if mu >= 1 - 1e-12 else np.log(drop)/np.log(mu)
+
+print("flow angle 45 deg, CFL 0.8, 64x64 modes")
+print(f"{'M':>7} | {'mu(none)':>9} {'n(none)':>8} | {'mu(WS)':>7} {'n(WS)':>6} | max|G| all")
+for M in [0.5, 0.1, 0.01, 0.001]:
+    m0, a0 = smoothing_factor(M, 45, use_pc=False)
+    m1, a1 = smoothing_factor(M, 45, use_pc=True)
+    print(f"{M:7.3f} | {m0:9.5f} {iters(m0):8.0f} | {m1:7.4f} {iters(m1):6.1f} | {max(a0,a1):.6f}")
+
+print("\nM = 0.01, preconditioned (eps = M^2): flow angle sweep")
+for ang in [0, 1, 5, 15, 30, 45]:
+    m1, _ = smoothing_factor(0.01, ang)
+    print(f"angle {ang:4.0f} deg  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+
+print("\nM = 0.01, angle 45: cutoff eps_min (Ur floor)")
+for em in [0.0, 1e-3, 1e-2, 1e-1]:
+    m1, _ = smoothing_factor(0.01, 45, eps_min=em)
+    print(f"eps_min {em:7.0e}  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+```
+
+```text
+flow angle 45 deg, CFL 0.8, 64x64 modes
+      M |  mu(none)  n(none) |  mu(WS)  n(WS) | max|G| all
+  0.500 |   0.90159       67 |  0.8556   44.3 | 0.999549
+  0.100 |   0.97394      262 |  0.8278   36.6 | 0.999876
+  0.010 |   0.99720     2460 |  0.8276   36.5 | 0.999987
+  0.001 |   0.99972    24440 |  0.8276   36.5 | 0.999999
+
+M = 0.01, preconditioned (eps = M^2): flow angle sweep
+angle    0 deg  mu = 1.0000  n =     inf
+angle    1 deg  mu = 0.9947  n =  1299.6
+angle    5 deg  mu = 0.9741  n =   263.6
+angle   15 deg  mu = 0.9273  n =    91.5
+angle   30 deg  mu = 0.8709  n =    50.0
+angle   45 deg  mu = 0.8276  n =    36.5
+
+M = 0.01, angle 45: cutoff eps_min (Ur floor)
+eps_min   0e+00  mu = 0.8276  n =    36.5
+eps_min   1e-03  mu = 0.9235  n =    86.8
+eps_min   1e-02  mu = 0.9731  n =   253.2
+eps_min   1e-01  mu = 0.9912  n =   781.9
+```
+
+下面在浏览器里直接运行上面的代码。这个模拟逐行扫描同样的64×64模态网格，同时填充两种情况的 $\rho(G)$ 图。
+
+<SmoothingFactorScanRace />
+
+默认值（M = 0.01、45°、CFL 0.8）下扫描结束后，μ分别为0.99720和0.8276，与表中第三行一致。把角度降到0°，右图中 $k_x=0$ 的那一列会一直保持黄色。调高截断值滑块，蓝线会向红线靠拢。
+
+## 读表：2460、36.5，以及无穷大
+
+第一块是马赫数效应。没有预处理时，$1-\mu$ 与马赫数成正比：M = 0.01时为0.0028，M = 0.001时为0.00028。对流模态的衰减正比于 $|u|\Delta\tau$，而 $\Delta\tau$ 由声速决定。因此迭代次数从2460次增至24440次，每次增加十倍。加上预处理后，M ≤ 0.1时μ固定在0.828附近。迭代次数为36.5次，约减少到67分之一。
+
+最后一列是所有模态中的最大 $|G|$。全部小于1，所以该格式在CFL 0.8下稳定。高频μ接近1并不是不稳定，而是衰减缓慢。
+
+第二块是本文的重点。同样的预处理、同样的马赫数，只把流动角度从45°改为0°。μ从0.8276变成恰好1.0000。即使在5°，迭代次数也有263.6次，与无预处理的M = 0.1情况（262次）相当。
+
+第三块是截断值。$\varepsilon_{\min}=10^{-2}$ 相当于把参考速度设为局部流速的10倍。迭代次数增至253.2次。截断值的代价同样直接体现在光滑因子上。不靠预处理、而用时间积分处理声波刚性的另一条路，见[半隐式模型与声波一文](/zh/posts/2026-12-06-all-mach-semi-implicit-acoustic-damping/)。
+
+## 为什么0°时恰好为1
+
+看模态 $(k_x,k_y)=(0,\pi)$。误差是只在 $y$ 方向每格变号的条纹。若流动沿 $x$ 方向，则 $v=0$。由于 $k_x=0$，$x$ 方向的项消失。在 $y$ 方向耗散矩阵 $|PB|$ 中，$u$ 分量的对角项为 $|v|=0$。所以 $u$ 分量的条纹（类似剪切层的涡量误差）原样继承了 $G$ 的特征值1。
+
+预处理矩阵只改变 $p'$ 那一行。声波速度从 $c$ 降到约 $\sqrt{\varepsilon}c$。但它动不了涡量模态的速度 $u_n$。在垂直于流动的方向上，$u_n$ 为零。这个零不是马赫数问题，而是几何问题。
+
+在实际计算中，这个模态会从出流边界离开并最终消失。但其速度取决于到边界的距离和流速。像边界层那样流动与网格线平行的区域如果很大，就会成为多重网格收敛变慢的原因。多重网格文献用半粗化（只在一个方向上粗化网格）或线隐式光滑来处理这一问题。本文没有实现或测量这些方法。
+
+## 这个计算没有涵盖的内容
+
+- 这是一阶迎风、单步显式伪时间、周期边界下的线性分析。多步Runge–Kutta或高阶重构会得到不同的μ值。
+- 省略了熵方程。它与涡量以相同速度对流，结论不变，但没有用4×4重新计算。
+- 没有实现Lee & van Leer一类的最优预处理。本文没有与对角型对比的数值。
+- 这不是实际CFD求解器的运行结果。迭代次数是按 $\ln 10^{-3}/\ln\mu$ 换算的高频误差衰减估计值。
+
+## 收敛曲线变平时，先看流动角度
+
+开了预处理残差仍在某处停滞时，人们往往先怀疑马赫数。这个实验提示应先问另一个问题：在残差大的单元里，流动与网格线成多少度？若在5°以内，μ会恶化到无预处理M = 0.1的水平。在这些区域，与其继续依赖预处理，不如考虑线隐式光滑或半粗化。

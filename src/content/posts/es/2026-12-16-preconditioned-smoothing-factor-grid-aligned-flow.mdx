@@ -1,0 +1,180 @@
+---
+title: "El precondicionamiento de bajo Mach no corrige el flujo alineado con la malla: Weiss–Smith visto con el factor de suavizado 2D μ"
+date: 2026-12-16
+description: "Un barrido de modos de Fourier 2D mide el factor de suavizado del precondicionador Weiss–Smith y compara cómo el Mach, el ángulo del flujo y el corte ε cambian el número de iteraciones."
+tags: ["Smoothing-Factor", "Preconditioning", "Low-Mach", "Multigrid", "Numerical-Analysis"]
+locale: es
+slug: 2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow
+takeaway: "Con M = 0.01, el precondicionamiento reduce de 2460 a 36.5 las iteraciones necesarias para amortiguar el error de alta frecuencia. Pero si el flujo es paralelo a una línea de malla, el factor de suavizado vale exactamente 1 y el precondicionamiento no lo recupera."
+draft: false
+---
+import { PrecondModeDampingLab } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/PrecondModeDampingLab'
+import { SmoothingFactorScanRace } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/SmoothingFactorScanRace'
+
+## El Mach quedó resuelto, el ángulo no
+
+Al activar el precondicionamiento de bajo Mach, la convergencia deja de depender del número de Mach. En un experimento 1D, esa afirmación se cumplió. En 2D, sin embargo, el mismo precondicionador no reduce en absoluto cierto tipo de error. Ocurre cuando el flujo es exactamente paralelo a una línea de malla. Este artículo ordena las familias de precondicionadores que la nota del autor de 2018 solo menciona por nombre. Luego mide el factor de suavizado (smoothing factor, la peor razón con que el error de alta frecuencia se reduce por iteración) con un análisis de Fourier 2D. Al final se puede separar, con números, lo que el precondicionamiento corrige y lo que no.
+
+La razón de valores propios en 1D y la velocidad de corte ya se trataron en el [artículo sobre la razón de valores propios de Weiss–Smith](/es/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/). Aquí se toman esos resultados como punto de partida y se examina solo el efecto direccional en 2D.
+
+## Seis nombres de la nota en una sola tabla
+
+La nota original contiene solo seis nombres de autores: Weiss & Smith, Choi & Merkle, Turkel, Lee & van Leer, Lee y Jorgenson & Pletcher. Junto a Choi & Merkle hay una única anotación: "especializado para gas ideal". La tabla siguiente reagrupa esa lista según ejes de comparación. Los detalles de cada método deben verificarse en los artículos originales. Aquí solo se registran los rasgos ligados al experimento.
+
+| Familia | Qué cambia | En este experimento |
+|---|---|---|
+| Turkel / Weiss–Smith | Escala la derivada temporal de la presión por $\varepsilon = U_r^2/c^2$ | Implementado como $P=\mathrm{diag}(\varepsilon,1,1)$ |
+| Choi & Merkle | La misma idea; según la nota, supone gas ideal | Se trata como la misma forma en variables simetrizantes |
+| Lee & van Leer, Lee | Matriz no diagonal que optimiza las velocidades de onda en todas las direcciones | No implementado |
+| Jorgenson & Pletcher | Solo el nombre en la nota | No se trata |
+
+La clave está en la primera fila. Un precondicionador diagonal cambia solo la velocidad de las ondas acústicas. Las ondas de vorticidad y entropía transportadas por convección siguen viajando a $u_n$. Ese hecho conduce más adelante al problema de alineación con la malla.
+
+## Cómo decae un solo modo de error
+
+Antes de medir el factor de suavizado, conviene seguir un modo de error. Si el error en la malla se descompone en modos de Fourier $e^{i(k_x i + k_y j)}$, un paso de pseudotiempo equivale a multiplicar ese modo por la matriz de amplificación $G$. En la simulación siguiente se puede manipular directamente.
+
+<PrecondModeDampingLab />
+
+El valor por defecto es un ángulo de flujo de 0° y el modo $(k_x,k_y)=(0,\pi)$. Ni siquiera con precondicionamiento el error disminuye. Al girar el flujo apenas 10° o cambiar $k_x$, la línea azul empieza a bajar.
+
+## Modelo: upwind de primer orden + pseudotiempo explícito
+
+Las ecuaciones de Euler 2D linealizadas se escriben en variables simetrizantes $q=(p'/\rho c,\,u,\,v)$. La ecuación de entropía se omite porque se convecta a la misma velocidad que la vorticidad. La ecuación semidiscreta precondicionada es:
+
+$$
+\frac{\partial q}{\partial \tau} = -P\left(A\,\delta_x q + B\,\delta_y q\right) + \tfrac12\left(|PA|\,\delta_x^2 q + |PB|\,\delta_y^2 q\right)
+$$
+
+$P$ es la matriz de precondicionamiento, $A,B$ son los jacobianos en $x$ e $y$, y $|PA|$ es la matriz de disipación upwind construida con los valores absolutos de los valores propios. Al sustituir el símbolo de Fourier se obtiene la matriz de amplificación.
+
+$$
+G(k_x,k_y) = I - \Delta\tau\left[i\sin k_x\,PA + (1-\cos k_x)|PA| + i\sin k_y\,PB + (1-\cos k_y)|PB|\right]
+$$
+
+Aquí $\Delta\tau = \mathrm{CFL}/(\rho(PA)+\rho(PB))$ y $\Delta x=\Delta y=1$. El factor de suavizado es el máximo radio espectral de $G$ sobre los modos de alta frecuencia ($\max(|k_x|,|k_y|)\ge\pi/2$).
+
+$$
+\mu = \max_{\max(|k_x|,|k_y|)\ge \pi/2} \rho\big(G(k_x,k_y)\big)
+$$
+
+En multigrid (un método de aceleración que entrega el error de baja frecuencia a mallas más gruesas), el suavizador solo se encarga de las altas frecuencias. Por eso $\mu$ es la métrica de desempeño del suavizador. El número de iteraciones para reducir el error de alta frecuencia en $10^{-3}$ se convierte como $n=\ln 10^{-3}/\ln\mu$.
+
+## Código: barrido de los 64×64 modos
+
+```python
+import numpy as np
+
+def precond_blocks(M, ang_deg, eps_min, use_pc, c=1.0):
+    """Jacobianos por dirección (variables simetrizantes p', u, v) y precondicionador P=diag(eps,1,1)."""
+    a = np.radians(ang_deg)
+    u, v = M * c * np.cos(a), M * c * np.sin(a)
+    eps = min(1.0, max(M * M, eps_min)) if use_pc else 1.0
+    P = np.diag([eps, 1.0, 1.0])
+    A = np.array([[u, c, 0], [c, u, 0], [0, 0, u]])
+    B = np.array([[v, 0, c], [0, v, 0], [c, 0, v]])
+    return P @ A, P @ B, eps
+
+def abs_mat(K):
+    lam, R = np.linalg.eig(K)
+    return (R @ np.diag(np.abs(lam)) @ np.linalg.inv(R)).real
+
+def smoothing_factor(M, ang_deg, eps_min=0.0, use_pc=True, cfl=0.8, n=64):
+    PA, PB, eps = precond_blocks(M, ang_deg, eps_min, use_pc)
+    aA, aB = abs_mat(PA), abs_mat(PB)
+    rA = np.max(np.abs(np.linalg.eigvals(PA)))
+    rB = np.max(np.abs(np.linalg.eigvals(PB)))
+    dtau = cfl / (rA + rB)                       # paso local de pseudotiempo (dx=dy=1)
+    k = np.linspace(-np.pi, np.pi, n, endpoint=False)
+    mu_hf, mu_all = 0.0, 0.0
+    I = np.eye(3)
+    for kx in k:
+        for ky in k:
+            if kx == 0 and ky == 0:
+                continue
+            S = (1j*np.sin(kx)*PA + (1-np.cos(kx))*aA
+                 + 1j*np.sin(ky)*PB + (1-np.cos(ky))*aB)
+            r = np.max(np.abs(np.linalg.eigvals(I - dtau*S)))
+            mu_all = max(mu_all, r)
+            if max(abs(kx), abs(ky)) >= np.pi/2:  # solo modos de alta frecuencia = factor de suavizado
+                mu_hf = max(mu_hf, r)
+    return mu_hf, mu_all
+
+def iters(mu, drop=1e-3):
+    return np.inf if mu >= 1 - 1e-12 else np.log(drop)/np.log(mu)
+
+print("flow angle 45 deg, CFL 0.8, 64x64 modes")
+print(f"{'M':>7} | {'mu(none)':>9} {'n(none)':>8} | {'mu(WS)':>7} {'n(WS)':>6} | max|G| all")
+for M in [0.5, 0.1, 0.01, 0.001]:
+    m0, a0 = smoothing_factor(M, 45, use_pc=False)
+    m1, a1 = smoothing_factor(M, 45, use_pc=True)
+    print(f"{M:7.3f} | {m0:9.5f} {iters(m0):8.0f} | {m1:7.4f} {iters(m1):6.1f} | {max(a0,a1):.6f}")
+
+print("\nM = 0.01, preconditioned (eps = M^2): flow angle sweep")
+for ang in [0, 1, 5, 15, 30, 45]:
+    m1, _ = smoothing_factor(0.01, ang)
+    print(f"angle {ang:4.0f} deg  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+
+print("\nM = 0.01, angle 45: cutoff eps_min (Ur floor)")
+for em in [0.0, 1e-3, 1e-2, 1e-1]:
+    m1, _ = smoothing_factor(0.01, 45, eps_min=em)
+    print(f"eps_min {em:7.0e}  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+```
+
+```text
+flow angle 45 deg, CFL 0.8, 64x64 modes
+      M |  mu(none)  n(none) |  mu(WS)  n(WS) | max|G| all
+  0.500 |   0.90159       67 |  0.8556   44.3 | 0.999549
+  0.100 |   0.97394      262 |  0.8278   36.6 | 0.999876
+  0.010 |   0.99720     2460 |  0.8276   36.5 | 0.999987
+  0.001 |   0.99972    24440 |  0.8276   36.5 | 0.999999
+
+M = 0.01, preconditioned (eps = M^2): flow angle sweep
+angle    0 deg  mu = 1.0000  n =     inf
+angle    1 deg  mu = 0.9947  n =  1299.6
+angle    5 deg  mu = 0.9741  n =   263.6
+angle   15 deg  mu = 0.9273  n =    91.5
+angle   30 deg  mu = 0.8709  n =    50.0
+angle   45 deg  mu = 0.8276  n =    36.5
+
+M = 0.01, angle 45: cutoff eps_min (Ur floor)
+eps_min   0e+00  mu = 0.8276  n =    36.5
+eps_min   1e-03  mu = 0.9235  n =    86.8
+eps_min   1e-02  mu = 0.9731  n =   253.2
+eps_min   1e-01  mu = 0.9912  n =   781.9
+```
+
+Ahora el código anterior se ejecuta directamente en el navegador. La simulación siguiente recorre la misma malla de 64×64 modos fila por fila y llena a la vez los dos mapas de $\rho(G)$.
+
+<SmoothingFactorScanRace />
+
+Con los valores por defecto (M = 0.01, 45°, CFL 0.8), al terminar el barrido μ vale 0.99720 y 0.8276, igual que la tercera fila de la tabla. Si el ángulo baja a 0°, la columna $k_x=0$ del mapa derecho queda amarilla. Al subir el control del corte, la línea azul se acerca a la roja.
+
+## Lectura de la tabla: 2460, 36.5 e infinito
+
+El primer bloque es el efecto del Mach. Sin precondicionamiento, $1-\mu$ es proporcional al número de Mach: 0.0028 con M = 0.01 y 0.00028 con M = 0.001. El amortiguamiento de los modos convectivos escala con $|u|\Delta\tau$, mientras que $\Delta\tau$ lo fija la velocidad del sonido. Por eso las iteraciones crecen diez veces cada vez, de 2460 a 24440. Con precondicionamiento, μ queda fijo cerca de 0.828 para M ≤ 0.1. El número baja a 36.5, unas 67 veces menos.
+
+La última columna es el máximo $|G|$ sobre todos los modos. Todos los valores son menores que 1, así que el esquema es estable con CFL 0.8. Un μ de alta frecuencia cercano a 1 indica amortiguamiento lento, no inestabilidad.
+
+El segundo bloque es el punto central del artículo. Mismo precondicionador, mismo Mach; solo cambia el ángulo del flujo de 45° a 0°. μ pasa de 0.8276 a exactamente 1.0000. Incluso a 5°, el número es 263.6, similar al caso sin precondicionar con M = 0.1 (262).
+
+El tercer bloque es el corte. $\varepsilon_{\min}=10^{-2}$ equivale a fijar la velocidad de referencia en 10 veces la velocidad local del flujo. El número sube a 253.2. El costo del corte aparece directamente en el factor de suavizado. Otra vía, que trata la rigidez acústica con la integración temporal en lugar del precondicionamiento, se resume en el [artículo sobre modelos semiimplícitos y ondas acústicas](/es/posts/2026-12-06-all-mach-semi-implicit-acoustic-damping/).
+
+## Por qué a 0° resulta exactamente 1
+
+Considérese el modo $(k_x,k_y)=(0,\pi)$. El error es un patrón de franjas que cambia de signo en cada celda solo en $y$. Con flujo en $x$, $v=0$. Los términos en $x$ desaparecen porque $k_x=0$. En la matriz de disipación en $y$, $|PB|$, la entrada diagonal de $u$ es $|v|=0$. Así, las franjas de $u$ (un error de vorticidad parecido a una capa de corte) heredan un valor propio exactamente igual a 1 en $G$.
+
+El precondicionador solo modifica la fila de $p'$. La velocidad acústica baja de $c$ a aproximadamente $\sqrt{\varepsilon}c$. Pero no alcanza a la velocidad del modo de vorticidad, $u_n$. En la dirección normal al flujo, $u_n$ es cero. Ese cero no es un problema de Mach sino de geometría.
+
+En un cálculo real, este modo termina saliendo por la frontera de salida. La rapidez depende de la distancia a esa frontera y de la velocidad del flujo. Si hay regiones amplias con flujo alineado con la malla, como en capas límite, esto explica una convergencia multigrid lenta. La literatura de multigrid lo aborda con semicoarsening (engrosar la malla en una sola dirección) o suavizado implícito por líneas. Este artículo no implementó ni midió esos remedios.
+
+## Lo que este cálculo no cubre
+
+- Es un análisis lineal de upwind de primer orden, con pseudotiempo explícito de una etapa y fronteras periódicas. Con Runge–Kutta multietapa o reconstrucción de alto orden, μ cambia.
+- Se omitió la ecuación de entropía. Se convecta a la velocidad de la vorticidad, así que la conclusión se mantiene, pero no se recalculó el caso 4×4.
+- No se implementó el precondicionador óptimo de la familia Lee & van Leer. No hay aquí cifras que lo comparen con la forma diagonal.
+- No son resultados de un solver CFD real. Las iteraciones son estimaciones del decaimiento del error de alta frecuencia, convertidas con $\ln 10^{-3}/\ln\mu$.
+
+## Si el registro de convergencia se aplana, primero el ángulo del flujo
+
+Cuando los residuos se estancan incluso con precondicionamiento, el Mach es el sospechoso fácil. Este experimento sugiere hacer antes otra pregunta: en las celdas con residuo grande, ¿qué ángulo forma el flujo con las líneas de malla? Por debajo de unos 5°, μ se degrada al nivel de un caso sin precondicionar con M = 0.1. En esas regiones conviene evaluar suavizado implícito por líneas o semicoarsening, no más precondicionamiento.

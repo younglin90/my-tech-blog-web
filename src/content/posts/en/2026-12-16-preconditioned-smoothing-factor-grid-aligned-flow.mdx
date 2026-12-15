@@ -1,0 +1,180 @@
+---
+title: "Low-Mach Preconditioning Cannot Fix Grid-Aligned Flow: Weiss–Smith Through the 2D Smoothing Factor μ"
+date: 2026-12-16
+description: "A 2D Fourier mode scan measures the smoothing factor of Weiss–Smith preconditioning and shows how Mach number, flow angle, and the cutoff ε change the iteration count."
+tags: ["Smoothing-Factor", "Preconditioning", "Low-Mach", "Multigrid", "Numerical-Analysis"]
+locale: en
+slug: 2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow
+takeaway: "At M = 0.01, preconditioning cuts the iterations needed to damp high-frequency error from 2460 to 36.5. When the flow is aligned with a grid line, though, the smoothing factor is exactly 1 and preconditioning does not recover it."
+draft: false
+---
+import { PrecondModeDampingLab } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/PrecondModeDampingLab'
+import { SmoothingFactorScanRace } from '@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/SmoothingFactorScanRace'
+
+## Mach number fixed, flow angle left over
+
+Turn on low-Mach preconditioning and convergence stops depending on the Mach number. In a 1D experiment, that claim held up. In 2D, the same preconditioner fails to reduce one particular error at all. That happens when the flow runs exactly parallel to a grid line. This post organizes the preconditioner families that the author's 2018 note lists by name only. Then it measures the smoothing factor (the worst-case ratio by which high-frequency error shrinks per iteration) with a 2D Fourier analysis. By the end, you can separate what preconditioning fixes from what it does not, with numbers.
+
+The 1D eigenvalue ratio and cutoff velocity were covered in the [Weiss–Smith eigenvalue ratio post](/en/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/). This post takes those results as given and looks only at the 2D directional effect.
+
+## Six names from the note, in one table
+
+The original note contains only six author names: Weiss & Smith, Choi & Merkle, Turkel, Lee & van Leer, Lee, and Jorgenson & Pletcher. Next to Choi & Merkle sits one memo: "specialized for ideal gas." The table below regroups that list along comparison axes. Details of each method should be checked against the original papers. Here we only record the traits that connect to this post's experiment.
+
+| Family | What it changes | In this experiment |
+|---|---|---|
+| Turkel / Weiss–Smith | Scales the pressure time derivative by $\varepsilon = U_r^2/c^2$ | Implemented as $P=\mathrm{diag}(\varepsilon,1,1)$ |
+| Choi & Merkle | Same idea; ideal-gas assumption per the note | Treated as the same form in symmetrizing variables |
+| Lee & van Leer, Lee | Off-diagonal matrix optimizing wave speeds over all directions | Not implemented |
+| Jorgenson & Pletcher | Name only in the note | Not covered |
+
+The first row is the key. A diagonal preconditioner changes only the acoustic wave speeds. The vorticity and entropy waves carried by convection still travel at $u_n$. That fact leads to the grid-alignment problem later on.
+
+## Watching a single error mode decay
+
+Before measuring the smoothing factor, follow a single error mode. Split the error on the grid into Fourier modes $e^{i(k_x i + k_y j)}$, and one pseudo-time step becomes a multiplication of that mode by the amplification matrix $G$. Try it yourself in the simulation below.
+
+<PrecondModeDampingLab />
+
+The default is a 0° flow angle and the mode $(k_x,k_y)=(0,\pi)$. Even the preconditioned error does not shrink at all. Rotate the flow by just 10°, or change $k_x$, and the blue line starts to drop.
+
+## Model: first-order upwind + explicit pseudo-time
+
+Write the linearized 2D Euler equations in symmetrizing variables $q=(p'/\rho c,\,u,\,v)$. The entropy equation is dropped because it convects at the same speed as vorticity. The preconditioned semi-discrete equation is:
+
+$$
+\frac{\partial q}{\partial \tau} = -P\left(A\,\delta_x q + B\,\delta_y q\right) + \tfrac12\left(|PA|\,\delta_x^2 q + |PB|\,\delta_y^2 q\right)
+$$
+
+$P$ is the preconditioning matrix, $A,B$ are the $x$ and $y$ Jacobians, and $|PA|$ is the upwind dissipation matrix built from absolute eigenvalues. Substituting the Fourier symbol gives the amplification matrix.
+
+$$
+G(k_x,k_y) = I - \Delta\tau\left[i\sin k_x\,PA + (1-\cos k_x)|PA| + i\sin k_y\,PB + (1-\cos k_y)|PB|\right]
+$$
+
+Here $\Delta\tau = \mathrm{CFL}/(\rho(PA)+\rho(PB))$ and $\Delta x=\Delta y=1$. The smoothing factor is the maximum spectral radius of $G$ over high-frequency modes ($\max(|k_x|,|k_y|)\ge\pi/2$).
+
+$$
+\mu = \max_{\max(|k_x|,|k_y|)\ge \pi/2} \rho\big(G(k_x,k_y)\big)
+$$
+
+In multigrid (an acceleration method that hands low-frequency error to coarser grids), the smoother is only responsible for high frequencies. That makes $\mu$ the performance metric for the smoother. The iteration count to reduce high-frequency error by $10^{-3}$ is converted as $n=\ln 10^{-3}/\ln\mu$.
+
+## Code: scan all 64×64 modes
+
+```python
+import numpy as np
+
+def precond_blocks(M, ang_deg, eps_min, use_pc, c=1.0):
+    """Directional Jacobians (symmetrizing variables p', u, v) and preconditioner P=diag(eps,1,1)."""
+    a = np.radians(ang_deg)
+    u, v = M * c * np.cos(a), M * c * np.sin(a)
+    eps = min(1.0, max(M * M, eps_min)) if use_pc else 1.0
+    P = np.diag([eps, 1.0, 1.0])
+    A = np.array([[u, c, 0], [c, u, 0], [0, 0, u]])
+    B = np.array([[v, 0, c], [0, v, 0], [c, 0, v]])
+    return P @ A, P @ B, eps
+
+def abs_mat(K):
+    lam, R = np.linalg.eig(K)
+    return (R @ np.diag(np.abs(lam)) @ np.linalg.inv(R)).real
+
+def smoothing_factor(M, ang_deg, eps_min=0.0, use_pc=True, cfl=0.8, n=64):
+    PA, PB, eps = precond_blocks(M, ang_deg, eps_min, use_pc)
+    aA, aB = abs_mat(PA), abs_mat(PB)
+    rA = np.max(np.abs(np.linalg.eigvals(PA)))
+    rB = np.max(np.abs(np.linalg.eigvals(PB)))
+    dtau = cfl / (rA + rB)                       # local pseudo-time step (dx=dy=1)
+    k = np.linspace(-np.pi, np.pi, n, endpoint=False)
+    mu_hf, mu_all = 0.0, 0.0
+    I = np.eye(3)
+    for kx in k:
+        for ky in k:
+            if kx == 0 and ky == 0:
+                continue
+            S = (1j*np.sin(kx)*PA + (1-np.cos(kx))*aA
+                 + 1j*np.sin(ky)*PB + (1-np.cos(ky))*aB)
+            r = np.max(np.abs(np.linalg.eigvals(I - dtau*S)))
+            mu_all = max(mu_all, r)
+            if max(abs(kx), abs(ky)) >= np.pi/2:  # high-frequency modes only = smoothing factor
+                mu_hf = max(mu_hf, r)
+    return mu_hf, mu_all
+
+def iters(mu, drop=1e-3):
+    return np.inf if mu >= 1 - 1e-12 else np.log(drop)/np.log(mu)
+
+print("flow angle 45 deg, CFL 0.8, 64x64 modes")
+print(f"{'M':>7} | {'mu(none)':>9} {'n(none)':>8} | {'mu(WS)':>7} {'n(WS)':>6} | max|G| all")
+for M in [0.5, 0.1, 0.01, 0.001]:
+    m0, a0 = smoothing_factor(M, 45, use_pc=False)
+    m1, a1 = smoothing_factor(M, 45, use_pc=True)
+    print(f"{M:7.3f} | {m0:9.5f} {iters(m0):8.0f} | {m1:7.4f} {iters(m1):6.1f} | {max(a0,a1):.6f}")
+
+print("\nM = 0.01, preconditioned (eps = M^2): flow angle sweep")
+for ang in [0, 1, 5, 15, 30, 45]:
+    m1, _ = smoothing_factor(0.01, ang)
+    print(f"angle {ang:4.0f} deg  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+
+print("\nM = 0.01, angle 45: cutoff eps_min (Ur floor)")
+for em in [0.0, 1e-3, 1e-2, 1e-1]:
+    m1, _ = smoothing_factor(0.01, 45, eps_min=em)
+    print(f"eps_min {em:7.0e}  mu = {m1:.4f}  n = {iters(m1):7.1f}")
+```
+
+```text
+flow angle 45 deg, CFL 0.8, 64x64 modes
+      M |  mu(none)  n(none) |  mu(WS)  n(WS) | max|G| all
+  0.500 |   0.90159       67 |  0.8556   44.3 | 0.999549
+  0.100 |   0.97394      262 |  0.8278   36.6 | 0.999876
+  0.010 |   0.99720     2460 |  0.8276   36.5 | 0.999987
+  0.001 |   0.99972    24440 |  0.8276   36.5 | 0.999999
+
+M = 0.01, preconditioned (eps = M^2): flow angle sweep
+angle    0 deg  mu = 1.0000  n =     inf
+angle    1 deg  mu = 0.9947  n =  1299.6
+angle    5 deg  mu = 0.9741  n =   263.6
+angle   15 deg  mu = 0.9273  n =    91.5
+angle   30 deg  mu = 0.8709  n =    50.0
+angle   45 deg  mu = 0.8276  n =    36.5
+
+M = 0.01, angle 45: cutoff eps_min (Ur floor)
+eps_min   0e+00  mu = 0.8276  n =    36.5
+eps_min   1e-03  mu = 0.9235  n =    86.8
+eps_min   1e-02  mu = 0.9731  n =   253.2
+eps_min   1e-01  mu = 0.9912  n =   781.9
+```
+
+Now run the code above in your browser. The simulation below scans the same 64×64 mode grid row by row and fills in both $\rho(G)$ maps at once.
+
+<SmoothingFactorScanRace />
+
+At the defaults (M = 0.01, 45°, CFL 0.8), μ ends at 0.99720 and 0.8276, matching the third row of the table. Drop the angle to 0° and the $k_x=0$ column in the right map stays yellow. Raise the cutoff slider and the blue line moves toward the red one.
+
+## Reading the table: 2460, 36.5, and infinity
+
+The first block is the Mach effect. Without preconditioning, $1-\mu$ is proportional to the Mach number: 0.0028 at M = 0.01 and 0.00028 at M = 0.001. Damping of convective modes scales with $|u|\Delta\tau$, while $\Delta\tau$ is set by the speed of sound. So the iteration count grows tenfold each time, from 2460 to 24440. With preconditioning, μ locks near 0.828 for M ≤ 0.1. The count drops to 36.5, roughly 67 times fewer.
+
+The last column is the maximum $|G|$ over all modes. Every value is below 1, so the scheme is stable at CFL 0.8. A high-frequency μ close to 1 means slow damping, not instability.
+
+The second block is the point of this post. Same preconditioner, same Mach number; only the flow angle changes from 45° to 0°. μ goes from 0.8276 to exactly 1.0000. Even at 5°, the count is 263.6, about the same as the unpreconditioned M = 0.1 case (262).
+
+The third block is the cutoff. $\varepsilon_{\min}=10^{-2}$ is equivalent to setting the reference velocity to 10 times the local flow speed. The count rises to 253.2. The price of the cutoff shows up directly in the smoothing factor. A different route, handling acoustic stiffness through time integration instead of preconditioning, is covered in the [post on semi-implicit models and acoustic waves](/en/posts/2026-12-06-all-mach-semi-implicit-acoustic-damping/).
+
+## Why 0° gives exactly 1
+
+Look at the mode $(k_x,k_y)=(0,\pi)$. The error is a stripe pattern that flips sign every cell in $y$ only. With flow along $x$, $v=0$. The $x$ terms vanish because $k_x=0$. In the $y$ dissipation matrix $|PB|$, the diagonal entry for $u$ is $|v|=0$. So the $u$ stripes (a vorticity error resembling a shear layer) inherit an eigenvalue of exactly 1 in $G$.
+
+The preconditioner changes only the $p'$ row. The acoustic speed drops from $c$ to roughly $\sqrt{\varepsilon}c$. It cannot touch the vorticity speed $u_n$, though. In the direction normal to the flow, $u_n$ is zero. That zero is a geometry problem, not a Mach number problem.
+
+In a real computation, this mode eventually leaves through the outflow boundary. How fast depends on the distance to the boundary and the flow speed. When large regions have flow aligned with grid lines, as in boundary layers, this explains sluggish multigrid convergence. The multigrid literature handles it with semi-coarsening (coarsening in one direction only) or line-implicit smoothing. This post did not implement or measure either remedy.
+
+## What this calculation does not cover
+
+- It is a linear analysis of first-order upwind with single-stage explicit pseudo-time and periodic boundaries. Multistage Runge–Kutta or high-order reconstruction will give different μ values.
+- The entropy equation is omitted. It convects at the vorticity speed, so the conclusion stands, but the 4×4 case was not recomputed.
+- The optimal preconditioner of the Lee & van Leer family was not implemented. No numbers comparing it with the diagonal form appear here.
+- These are not results from a real CFD solver. Iteration counts are estimates of high-frequency error decay, converted via $\ln 10^{-3}/\ln\mu$.
+
+## When the convergence log goes flat, check the flow angle first
+
+If residuals stall even with preconditioning on, the Mach number is the easy suspect. This experiment suggests asking a different question first. In the cells with large residuals, what angle does the flow make with the grid lines? Within about 5°, μ degrades to the level of an unpreconditioned M = 0.1 case. In those regions, line-implicit smoothing or semi-coarsening is the better thing to evaluate, not more preconditioning.
