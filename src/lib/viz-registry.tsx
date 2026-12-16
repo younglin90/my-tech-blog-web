@@ -237,6 +237,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "SweepOrderLusgsLab": lazyViz(() => import("@/components/post-viz/2026-10-16-lu-sgs-cell-ordering-reverse-cuthill-mckee/SweepOrderLusgsLab").then((m) => ({ default: m.SweepOrderLusgsLab }))),
   "SwegleSignBandKernel": lazyViz(() => import("@/components/post-viz/2026-09-26-sph-tensile-instability-fixed-kernel/SwegleSignBandKernel").then((m) => ({ default: m.SwegleSignBandKernel }))),
   "TernaryLeakProfileLab": lazyViz(() => import("@/components/post-viz/2026-10-02-nphase-allen-cahn-pairwise-tension/TernaryLeakProfileLab").then((m) => ({ default: m.TernaryLeakProfileLab }))),
+  "ThermalBarConstraintLab": lazyViz(() => import("@/components/post-viz/2026-12-17-thermal-stress-constrained-bar-gap-buckling/ThermalBarConstraintLab").then((m) => ({ default: m.ThermalBarConstraintLab }))),
+  "ThermalBarFeSweepRace": lazyViz(() => import("@/components/post-viz/2026-12-17-thermal-stress-constrained-bar-gap-buckling/ThermalBarFeSweepRace").then((m) => ({ default: m.ThermalBarFeSweepRace }))),
   "ThetaOvershootPersistence": lazyViz(() => import("@/components/post-viz/2026-09-19-semi-implicit-pressure-linf-flattener/ThetaOvershootPersistence").then((m) => ({ default: m.ThetaOvershootPersistence }))),
   "ThirdMomentLeakStreamer": lazyViz(() => import("@/components/post-viz/2026-09-30-lbm-forcing-term-third-moment-limit/ThirdMomentLeakStreamer").then((m) => ({ default: m.ThirdMomentLeakStreamer }))),
   "TorsionDuctPoissonTwin": lazyViz(() => import("@/components/post-viz/2026-09-14-torsion-stress-function-duct-flow-poisson/TorsionDuctPoissonTwin").then((m) => ({ default: m.TorsionDuctPoissonTwin }))),

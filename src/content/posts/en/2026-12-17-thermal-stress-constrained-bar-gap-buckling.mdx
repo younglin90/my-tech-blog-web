@@ -1,0 +1,210 @@
+---
+title: "Thermal Stress in a Restrained Bar Ignores Its Length: σ = EαΔT, End Gaps, and Buckling at 2.3 K"
+date: 2026-12-17
+description: "Why axial thermal stress in a bar fixed at both ends is independent of length, cross-section, and temperature profile shape, checked with 1D FE, plus how gaps and slenderness change the answer."
+tags: ["Thermal-Stress", "Euler-Buckling", "Structural-Analysis", "FEM", "Analytical-Solution"]
+locale: en
+slug: 2026-12-17-thermal-stress-constrained-bar-gap-buckling
+takeaway: "Axial stress in a uniform bar restrained at both ends depends only on the mean temperature rise, and steel bars with slenderness above about 178 buckle before they yield."
+draft: false
+---
+import { ThermalBarConstraintLab } from '@/components/post-viz/2026-12-17-thermal-stress-constrained-bar-gap-buckling/ThermalBarConstraintLab'
+import { ThermalBarFeSweepRace } from '@/components/post-viz/2026-12-17-thermal-stress-constrained-bar-gap-buckling/ThermalBarFeSweepRace'
+
+## You have the temperature field. What do you hand over?
+
+A conjugate heat transfer run (fluid and solid temperatures solved together) is done. The pipe-stress engineer wants the result. A straight pipe between two anchors (fixed points that stop the pipe from moving) is heated by hot fluid. The question comes back: "Do you need the full temperature profile, or is one mean value enough?"
+
+This post answers that question. The axial stress in a bar restrained at both ends knows nothing about its length, its cross-section, or the shape of the temperature profile. The mean temperature rise alone sets it. A 1D finite element (FE) run confirms it. Then we look at the two places where this simple formula fails: an end gap and buckling.
+
+The source is §2.5 "Thermal Effects, Misfits, Prestrain" of the author's strength-of-materials lecture notes. Only two lines survive there: $R_A = \alpha\,\Delta T\,EA$ and $\sigma = \alpha E\,\Delta T$. The profile independence, gap, and buckling comparison below are independent calculations built on those two lines.
+
+## What happens inside a restrained bar
+
+Heat a bar and it wants to grow. If walls block it, it cannot. The blocked growth turns into compressive stress. With a gap, stress stays at zero until the gap closes. As stress rises, a slender bar bows sideways.
+
+Try it in the simulation below.
+
+<ThermalBarConstraintLab />
+
+The dashed box is the free expansion without walls. Raising the gap δ shifts the curve to the right. Push slenderness L/r above 300 and the purple Euler line drops below the yellow yield line, so the bar bows before it yields.
+
+## Split the strain into two parts
+
+In linear elasticity, axial strain is a stress part plus a thermal part.
+
+$$
+\varepsilon(x) = \frac{N}{E(x)A(x)} + \alpha(x)\,\Delta T(x)
+$$
+
+$N$ is the axial force (tension +), $E$ Young's modulus, $A$ the cross-sectional area, $\alpha$ the linear expansion coefficient, and $\Delta T$ the temperature rise. With no distributed load, $N$ is constant along the whole bar. That is the key fact.
+
+Integrating the strain gives the end displacement. If there is a gap $\delta$ to the right wall and the bar touches it, that displacement equals $\delta$.
+
+$$
+\int_0^L \left(\frac{N}{EA} + \alpha\,\Delta T\right) dx = \delta
+\quad\Rightarrow\quad
+R = -N = \frac{\int_0^L \alpha\,\Delta T\,dx - \delta}{\int_0^L dx/(EA)}
+$$
+
+$R$ is the wall reaction (compression +). For a uniform bar with $\delta = 0$, $R = EA\,\alpha\,\overline{\Delta T}$ and $\sigma = -E\alpha\,\overline{\Delta T}$, where $\overline{\Delta T}$ is the length-averaged temperature rise. The length $L$ cancels between numerator and denominator. The area $A$ stays in the reaction but cancels in the stress.
+
+The profile shape survives only in the displacement field $u(x)$. The stress sees only the mean. This holds when $EA$ and $\alpha$ are constant along the bar. If the material changes, each segment is weighted by $L_i/(E_iA_i)$.
+
+## The slenderness where buckling wins
+
+A column fixed at both ends has effective length factor $K = 0.5$. We verified that value with Hermite elements in the [column effective length post](/en/posts/2026-12-15-column-effective-length-fem-inverse-iteration/). Setting the critical stress equal to the thermal stress gives the buckling temperature.
+
+$$
+\sigma_{cr} = \frac{4\pi^2 E}{\lambda^2},\qquad
+\Delta T_{cr} = \frac{4\pi^2}{\alpha\,\lambda^2} + \frac{\delta}{\alpha L}
+$$
+
+$\lambda = L/r$ is the slenderness and $r = \sqrt{I/A}$ the radius of gyration. The yield temperature is $\Delta T_y = \sigma_y/(E\alpha)$. The two meet at $\lambda^* = 2\pi\sqrt{E/\sigma_y}$. With $E = 200$ GPa and $\sigma_y = 250$ MPa (an assumed nominal value), $\lambda^* \approx 177.7$.
+
+## Code: four checks with a 1D FE model
+
+We assemble a stiffness matrix from 200 linear bar elements. The thermal load of each element is $EA\,\alpha\,\Delta T$, applied in opposite directions at its two nodes. With a gap, we first free the right end to get the free expansion. If that exceeds the gap, we fix the end displacement at $\delta$ and solve again. Four things are checked: length and diameter independence, profile-shape independence, mixed materials with a gap, and whether buckling or yield comes first.
+
+```python
+import numpy as np
+
+# materials: (E [Pa], alpha [1/K])
+STEEL = (200e9, 12e-6)
+ALU = (70e9, 23e-6)
+
+def bar_thermal_fe(segs, dT_fun, n=200, gap=0.0):
+    """segs: [(length m, area m^2, (E, alpha)), ...]  left wall fixed, gap [m] to the right wall.
+    returns: wall reaction R [N] (compression +), element stress [Pa], nodal displacement [m]."""
+    L = sum(s[0] for s in segs)
+    x = np.linspace(0.0, L, n + 1)
+    xm = 0.5 * (x[:-1] + x[1:])
+    h = np.diff(x)
+    edges = np.cumsum([s[0] for s in segs])
+    idx = np.minimum(np.searchsorted(edges, xm), len(segs) - 1)
+    A = np.array([segs[i][1] for i in idx])
+    E = np.array([segs[i][2][0] for i in idx])
+    al = np.array([segs[i][2][1] for i in idx])
+    k = E * A / h                      # element stiffness
+    eps_th = al * dT_fun(xm / L)       # element thermal strain (midpoint temperature)
+    # assemble stiffness matrix and thermal load vector
+    K = np.zeros((n + 1, n + 1)); f = np.zeros(n + 1)
+    for e in range(n):
+        K[e:e+2, e:e+2] += k[e] * np.array([[1, -1], [-1, 1]])
+        f[e:e+2] += k[e] * h[e] * eps_th[e] * np.array([-1, 1])
+    def solve(u_end):
+        u = np.zeros(n + 1)
+        if u_end is None:              # right end free
+            u[1:] = np.linalg.solve(K[1:, 1:], f[1:])
+        else:                          # right end displacement prescribed
+            u[-1] = u_end
+            u[1:-1] = np.linalg.solve(K[1:-1, 1:-1], f[1:-1] - K[1:-1, -1] * u_end)
+        return u
+    u = solve(None)
+    if u[-1] > gap:                    # wall is hit once free expansion exceeds the gap
+        u = solve(gap)
+    N = k * (np.diff(u) - h * eps_th)  # element axial force (tension +)
+    return -N.mean(), N / A, u
+
+def reaction_exact(segs, mean_dT, gap=0.0):
+    free = sum(L * a * mean_dT for L, A, (E, a) in segs)
+    flex = sum(L / (E * A) for L, A, (E, a) in segs)
+    return max(free - gap, 0.0) / flex
+
+def buckle_dT(alpha, slender):
+    """temperature rise [K] at which a fixed-fixed column (K=0.5) buckles. slender = L/r."""
+    return 4 * np.pi**2 / (alpha * slender**2)
+
+# normalization so the Gaussian hotspot has mean 1
+GBAR = np.exp(-0.5 * (((np.arange(200) + 0.5) / 200 - 0.5) / 0.08)**2).mean()
+
+profiles = {
+    "uniform ": lambda s: 50.0 + 0 * s,
+    "linear  ": lambda s: 100.0 * s,
+    "parabola": lambda s: 75.0 * (1 - (2 * s - 1)**2),
+    "hotspot ": lambda s: 20.0 + 30.0 * np.exp(-0.5 * ((s - 0.5) / 0.08)**2) / GBAR,
+}
+
+print("[1] steel, dT=50 K uniform, both walls fixed")
+for L in (0.5, 2.0, 8.0):
+    for d in (0.01, 0.04):
+        A = np.pi * d**2 / 4
+        R, s, u = bar_thermal_fe([(L, A, STEEL)], profiles["uniform "])
+        print(f"  L={L:4.1f} m  d={d*1e3:3.0f} mm  R={R/1e3:8.2f} kN  sigma={s.mean()/1e6:8.2f} MPa")
+
+print("[2] steel L=2 m, d=20 mm, same mean dT=50 K, different shapes")
+A = np.pi * 0.02**2 / 4
+for name, fn in profiles.items():
+    xs = (np.arange(200) + 0.5) / 200
+    R, s, u = bar_thermal_fe([(2.0, A, STEEL)], fn)
+    print(f"  {name} mean={fn(xs).mean():6.2f} K  max={fn(xs).max():6.1f} K  "
+          f"sigma={s.mean()/1e6:8.2f} MPa  max|u|={np.abs(u).max()*1e3:6.3f} mm")
+
+print("[3] stepped bar: steel 0.6 m (A=400 mm^2) + Al 0.4 m (A=900 mm^2), dT=50 K")
+segs = [(0.6, 400e-6, STEEL), (0.4, 900e-6, ALU)]
+for g in (0.0, 0.2e-3, 0.4e-3, 0.8e-3):
+    R, s, u = bar_thermal_fe(segs, profiles["uniform "], gap=g)
+    print(f"  gap={g*1e3:4.1f} mm  R={R/1e3:7.2f} kN (exact {reaction_exact(segs, 50, g)/1e3:7.2f})  "
+          f"sigma_st={s[0]/1e6:8.2f}  sigma_al={s[-1]/1e6:8.2f} MPa")
+
+print("[4] fixed-fixed steel column: dT to buckle vs dT to yield (250 MPa)")
+dT_y = 250e6 / (STEEL[0] * STEEL[1])
+for lam in (60, 100, 178, 300, 1200):
+    dTb = buckle_dT(STEEL[1], lam)
+    first = "yield" if dT_y < dTb else "buckle"
+    print(f"  L/r={lam:5d}  dT_buckle={dTb:8.2f} K  dT_yield={dT_y:6.1f} K  first: {first}")
+```
+
+```text
+[1] steel, dT=50 K uniform, both walls fixed
+  L= 0.5 m  d= 10 mm  R=    9.42 kN  sigma= -120.00 MPa
+  L= 0.5 m  d= 40 mm  R=  150.80 kN  sigma= -120.00 MPa
+  L= 2.0 m  d= 10 mm  R=    9.42 kN  sigma= -120.00 MPa
+  L= 2.0 m  d= 40 mm  R=  150.80 kN  sigma= -120.00 MPa
+  L= 8.0 m  d= 10 mm  R=    9.42 kN  sigma= -120.00 MPa
+  L= 8.0 m  d= 40 mm  R=  150.80 kN  sigma= -120.00 MPa
+[2] steel L=2 m, d=20 mm, same mean dT=50 K, different shapes
+  uniform  mean= 50.00 K  max=  50.0 K  sigma= -120.00 MPa  max|u|= 0.000 mm
+  linear   mean= 50.00 K  max=  99.8 K  sigma= -120.00 MPa  max|u|= 0.300 mm
+  parabola mean= 50.00 K  max=  75.0 K  sigma= -120.00 MPa  max|u|= 0.115 mm
+  hotspot  mean= 50.00 K  max= 169.5 K  sigma= -120.00 MPa  max|u|= 0.230 mm
+[3] stepped bar: steel 0.6 m (A=400 mm^2) + Al 0.4 m (A=900 mm^2), dT=50 K
+  gap= 0.0 mm  R=  59.21 kN (exact   59.21)  sigma_st= -148.02  sigma_al=  -65.79 MPa
+  gap= 0.2 mm  R=  44.77 kN (exact   44.77)  sigma_st= -111.92  sigma_al=  -49.74 MPa
+  gap= 0.4 mm  R=  30.33 kN (exact   30.33)  sigma_st=  -75.82  sigma_al=  -33.70 MPa
+  gap= 0.8 mm  R=   1.44 kN (exact    1.44)  sigma_st=   -3.61  sigma_al=   -1.60 MPa
+[4] fixed-fixed steel column: dT to buckle vs dT to yield (250 MPa)
+  L/r=   60  dT_buckle=  913.85 K  dT_yield= 104.2 K  first: yield
+  L/r=  100  dT_buckle=  328.99 K  dT_yield= 104.2 K  first: yield
+  L/r=  178  dT_buckle=  103.83 K  dT_yield= 104.2 K  first: buckle
+  L/r=  300  dT_buckle=   36.55 K  dT_yield= 104.2 K  first: buckle
+  L/r= 1200  dT_buckle=    2.28 K  dT_yield= 104.2 K  first: buckle
+```
+
+Run the code above directly in your browser.
+
+<ThermalBarFeSweepRace />
+
+The mean ΔT rises 0.5 K per step and the FE system is solved every step. At 50 K, bar A gives σ = −120.00 MPa and bar B (0.2 mm gap) gives R = 44.77 kN, matching outputs [2] and [3]. Switch bar A to the hotspot shape: u(x) changes a lot, but the blue reaction curve does not move. Raise the gap slider and the kink in the pink curve moves to the right.
+
+## Reading the table: −120, 59.21, and 2.28
+
+**[1] −120 MPa, six times.** Changing the length 16× and the diameter 4× leaves the stress untouched. The reaction scales with area, from 9.42 kN to 150.80 kN, a factor of 16. Use the reaction to size walls or anchors, and the stress to check the bar itself.
+
+**[2] Same mean, same stress.** Peak temperatures range from 50 K to 169.5 K, yet σ is −120.00 MPa every time. Only the internal displacement differs. For the linear profile the maximum |u| is 0.300 mm, matching the closed form $\alpha L \cdot 100 \cdot (1/8) = 0.3$ mm. That answers the opening question: for axial force in a straight pipe, the mean is enough.
+
+**[3] Mixed materials and a gap.** The free expansion of 0.6 m of steel plus 0.4 m of aluminum is 0.36 + 0.46 = 0.82 mm. FE and the closed form agree on R = 59.21 kN. The axial force is shared, but the areas differ, so the steel stress (−148 MPa) is 2.25 times the aluminum stress (−65.8 MPa). With a 0.8 mm gap, only 0.02 mm of the 0.82 mm is blocked, and the reaction falls to 1.44 kN.
+
+**[4] It bows at 2.28 K.** Slenderness 1200 corresponds to a 6 m steel rod of 20 mm diameter ($r = d/4 = 5$ mm). That rod buckles after a 2.28 K rise. The stress at that point is about 5.5 MPa, only 2% of yield. Near slenderness 178 the two temperatures nearly coincide (103.83 K vs. 104.2 K). Above it, buckling comes first.
+
+## What this calculation leaves out
+
+- Temperature is uniform over the cross-section. A through-thickness gradient adds a bending moment. That assumption holds only at small Biot numbers, as in the [pin fin heat transfer post](/en/posts/2026-12-10-pin-fin-tip-biot-length/).
+- $E$ and $\alpha$ are temperature-independent constants. Over hundreds of kelvin, both change.
+- The walls are perfectly rigid. Real anchors are elastic, so the true reaction is smaller.
+- The Euler formula is elastic buckling. The buckling temperatures in the rows for slenderness 60 and 100 fall in the inelastic range and mean nothing. The "yield first" conclusion still holds, since the yield temperature is far lower. Initial crookedness lowers the real buckling temperature further.
+- The 250 MPa yield stress is a nominal value for comparison, not a property of a specific steel grade.
+
+## Before you move the anchors apart
+
+Spreading anchors farther apart does not lower thermal stress. The stress stays the same. Only slenderness grows, and the buckling temperature falls as $1/\lambda^2$. What actually reduces stress is a gap (or an expansion joint), which shifts the temperature axis by $\delta/(\alpha L)$. When you hand over a CFD temperature field, send the cross-section temperature difference along with the mean. The mean drives axial force. The cross-section gradient drives bending.
