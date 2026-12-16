@@ -1,11 +1,12 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { listAllSeries, getSeries } from '@/lib/series'
 import { seriesTitle, seriesDescription } from '@/lib/series-title'
 import { SeriesPostList } from '@/components/SeriesPostList'
 import { SITE_URL } from '@/lib/site'
+import { jsonLdHtml, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
 
 interface Props {
   params: Promise<{ locale: string; slug: string }>
@@ -43,7 +44,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       canonical: url,
       languages: hreflangAlternates(`/series/${slug}`),
     },
-    openGraph: { title, description, url, siteName: SITE_NAMES[loc], type: 'website' },
+    openGraph: {
+      title,
+      description,
+      url,
+      siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
+      type: 'website',
+    },
     twitter: { card: 'summary_large_image', title, description },
   }
 }
@@ -58,9 +67,51 @@ export default async function SeriesPage({ params }: Props) {
   const latest = [...series.posts].sort((a, b) => b.date.localeCompare(a.date))[0]
   const first = series.posts[0]
   const posts = series.posts.map((p) => ({ ...p, date: String(p.date).slice(0, 10) }))
+  const seriesUrl = `${SITE_URL}/${loc}/series/${slug}/`
+  const sName = seriesTitle(slug, loc)
+  const sDesc = seriesDescription(slug, loc) || t(loc, 'series.metaDescription', {
+    title: sName,
+    count: String(series.count),
+    samples: posts.slice(0, 3).map((p) => p.title).join(' · '),
+  })
+
+  const seriesJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'CreativeWorkSeries',
+    '@id': `${seriesUrl}#series`,
+    url: seriesUrl,
+    name: sName,
+    description: sDesc,
+    inLanguage: HREFLANG[loc],
+    startDate: series.started,
+    dateModified: series.updated,
+    author: { '@id': PERSON_ID },
+    publisher: { '@id': ORG_ID },
+    isPartOf: { '@id': WEBSITE_ID },
+    hasPart: posts.map((p, idx) => ({
+      '@type': 'TechArticle',
+      '@id': `${SITE_URL}/${loc}/posts/${p.slug}/#article`,
+      position: idx + 1,
+      headline: p.title,
+      url: `${SITE_URL}/${loc}/posts/${p.slug}/`,
+      datePublished: p.date,
+    })),
+  }
+
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
+      { '@type': 'ListItem', position: 2, name: t(loc, 'series.title'), item: `${SITE_URL}/${loc}/series/` },
+      { '@type': 'ListItem', position: 3, name: sName, item: seriesUrl },
+    ],
+  }
 
   return (
     <div>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(seriesJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
       <Link
         href={`/${loc}/series`}
         className="mono mb-3 inline-flex min-h-11 items-center"

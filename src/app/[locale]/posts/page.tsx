@@ -3,11 +3,12 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { format, parseISO, compareDesc } from 'date-fns'
 import type { Metadata } from 'next'
-import { LOCALES, isLocale, t, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
 import { ogFallbackImages } from '@/lib/og'
 import { postsForLocale } from '@/lib/tags'
 import { dayMeta } from '@/lib/day-meta'
+import { jsonLdHtml, WEBSITE_ID } from '@/lib/jsonld'
 
 // 전체 글 아카이브.
 //
@@ -31,18 +32,24 @@ export async function generateMetadata({ params }: ArchiveProps): Promise<Metada
   const count = String(postsForLocale(loc).length)
   const title = t(loc, 'archive.title')
   const description = t(loc, 'archive.subtitle', { count })
-  const url = `${SITE_URL}/${loc}/posts`
+  const url = `${SITE_URL}/${loc}/posts/`
   return {
     title,
     description,
     alternates: {
       canonical: url,
-      languages: {
-        ...Object.fromEntries(LOCALES.map((l) => [l, `${SITE_URL}/${l}/posts`])),
-        'x-default': `${SITE_URL}/en/posts`,
-      },
+      languages: hreflangAlternates('/posts'),
     },
-    openGraph: { title, description, url, type: 'website', images: ogFallbackImages(SITE_URL, loc) },
+    openGraph: {
+      title,
+      description,
+      url,
+      siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
+      type: 'website',
+      images: ogFallbackImages(SITE_URL, loc),
+    },
     twitter: { card: 'summary_large_image', title, description },
   }
 }
@@ -54,6 +61,7 @@ export default async function ArchivePage({ params }: ArchiveProps) {
 
   const posts = postsForLocale(loc).sort((a, b) => compareDesc(parseISO(a.date), parseISO(b.date)))
   const total = posts.length
+  const technicalPosts = posts.filter((p) => !p.editorialOnly && !p.noindex)
 
   // Distinguish concept notes from longer technical articles; both remain available.
   // Neither grouping asserts that every example has been independently validated.
@@ -69,12 +77,12 @@ export default async function ArchivePage({ params }: ArchiveProps) {
     name: t(loc, 'archive.title'),
     description: t(loc, 'archive.subtitle', { count: String(total) }),
     url: `${SITE_URL}/${loc}/posts/`,
-    inLanguage: loc,
-    isPartOf: { '@id': `${SITE_URL}/#website` },
+    inLanguage: HREFLANG[loc],
+    isPartOf: { '@id': WEBSITE_ID },
     mainEntity: {
       '@type': 'ItemList',
-      numberOfItems: total,
-      itemListElement: posts.slice(0, 100).map((p, i) => ({
+      numberOfItems: technicalPosts.length,
+      itemListElement: technicalPosts.map((p, i) => ({
         '@type': 'ListItem',
         position: i + 1,
         url: `${SITE_URL}/${loc}/posts/${p.slug}/`,
@@ -87,15 +95,15 @@ export default async function ArchivePage({ params }: ArchiveProps) {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
     itemListElement: [
-      { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_URL}/${loc}/` },
+      { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
       { '@type': 'ListItem', position: 2, name: t(loc, 'archive.title'), item: `${SITE_URL}/${loc}/posts/` },
     ],
   }
 
   return (
     <div>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListJsonLd) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(itemListJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
 
       <div className="mb-8">
         <Link href={`/${loc}`} className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>

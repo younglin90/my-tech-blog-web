@@ -33,6 +33,23 @@ import type { Metadata } from 'next'
 import { SITE_URL } from '@/lib/site'
 import { jsonLdHtml, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
 import { seriesTitle } from '@/lib/series-title'
+import { getRelatedToolsForPost } from '@/lib/tool-post-links'
+
+const TAKEAWAY_LABEL: Record<Locale, string> = {
+  ko: '핵심 결론',
+  en: 'Key Finding',
+  ja: '要点',
+  zh: '核心结论',
+  es: 'Conclusión Clave',
+}
+
+const RELATED_TOOLS_HEADING: Record<Locale, string> = {
+  ko: '관련 인터랙티브 계산기',
+  en: 'Related Interactive Calculators',
+  ja: '関連インタラクティブ計算機',
+  zh: '相关交互式计算器',
+  es: 'Calculadoras Interactivas Relacionadas',
+}
 
 interface PostProps {
   params: Promise<{ locale: string; slug: string }>
@@ -133,6 +150,23 @@ export async function generateMetadata({ params }: PostProps): Promise<Metadata>
   // 빌드 시 계산된 SERP 설명. frontmatter description은 ko 중앙값 41자로 스니펫 예산의
   // 절반밖에 못 쓴다 (contentlayer.config.ts의 seoDescription 참고).
   const seo = post.seoDescription || post.description
+  const postUrl = `${SITE_URL}/${locale}/posts/${slug}/`
+  const ogImgUrl = `${SITE_URL}/${locale}/posts/${slug}/opengraph-image`
+  const isIndexable = !(post.noindex || post.editorialOnly || found.isFallback)
+  const pubDateSlash = String(post.date).slice(0, 10).replaceAll('-', '/')
+  const citationMeta: Record<string, string> = isIndexable
+    ? {
+        citation_title: post.title,
+        citation_author: 'Yoo, Young-Lin',
+        citation_publication_date: pubDateSlash,
+        citation_online_date: pubDateSlash,
+        citation_journal_title: SITE_NAMES[loc],
+        citation_language: loc,
+        citation_public_url: postUrl,
+        citation_fulltext_html_url: postUrl,
+        ...(post.tags && post.tags.length > 0 ? { citation_keywords: post.tags.join('; ') } : {}),
+      }
+    : {}
 
   return {
     // absolute — " | Younglin's CFD Blog" 접미사(16~21자)를 붙이지 않는다.
@@ -141,11 +175,18 @@ export async function generateMetadata({ params }: PostProps): Promise<Metadata>
     description: seo,
     // 개념 노트(editorialOnly, 짧은 편집 노트)와 ko 원문 fallback 페이지는 색인에서 뺀다.
     // 페이지는 그대로 공개하되, 색인 대상은 실행 증거가 있는 기술 글로 좁힌다.
-    ...(post.noindex || post.editorialOnly || found.isFallback ? { robots: { index: false, follow: true } } : {}),
+    ...(!isIndexable ? { robots: { index: false, follow: true } } : {}),
     keywords: post.tags ?? [],
     alternates: {
-      canonical: `${SITE_URL}/${locale}/posts/${slug}/`,
+      canonical: postUrl,
       languages: hreflangAlternates(`/posts/${slug}`),
+      ...(isIndexable
+        ? {
+            types: {
+              'text/markdown': `${postUrl}index.md`,
+            },
+          }
+        : {}),
     },
     openGraph: {
       title: post.title,
@@ -153,18 +194,21 @@ export async function generateMetadata({ params }: PostProps): Promise<Metadata>
       type: 'article',
       publishedTime: post.date,
       modifiedTime: (post as unknown as { updated?: string }).updated ?? post.date,
-      url: `${SITE_URL}/${locale}/posts/${slug}/`,
+      url: postUrl,
       siteName: SITE_NAMES[loc],
       authors: [`${SITE_URL}/${locale}/about/`],
       tags: post.tags,
       locale: OG_LOCALE[loc],
       alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
+      images: [{ url: ogImgUrl, width: 1200, height: 630, alt: post.title }],
     },
     twitter: {
       card: 'summary_large_image',
       title: post.title,
       description: seo,
+      images: [ogImgUrl],
     },
+    ...(Object.keys(citationMeta).length > 0 ? { other: citationMeta } : {}),
   }
 }
 
@@ -183,6 +227,12 @@ export default async function PostPage({ params }: PostProps) {
   const related = getRelatedPosts(loc, slug, post.tags ?? [])
 
   const updatedRaw = (post as unknown as { updated?: string }).updated
+  const takeawayRaw = (post as unknown as { takeaway?: string }).takeaway
+  const hasPython = Boolean((post as unknown as { hasPython?: boolean }).hasPython)
+  const doiCitations = ((post as unknown as { doiCitations?: string[] }).doiCitations) ?? []
+  const qaPairs = ((post as unknown as { qaPairs?: Array<{ question: string; answer: string }> }).qaPairs) ?? []
+  const isIndexable = !(post.noindex || post.editorialOnly || isFallback)
+  const relatedTools = isIndexable ? getRelatedToolsForPost(post.tags ?? [], post.slug, 2) : []
   const seriesCtx = getSeriesContext(loc, post.slug)
   const postUrl = `${SITE_URL}/${loc}/posts/${slug}/`
   const readMinutes = parseInt(post.readingTime ?? '0', 10)
@@ -199,13 +249,13 @@ export default async function PostPage({ params }: PostProps) {
     ? {
         name: seriesTitle(seriesCtx.series.slug, loc),
         url: `${SITE_URL}/${loc}/series/${seriesCtx.series.slug}/`,
-        href: `/${loc}/series/${seriesCtx.series.slug}`,
+        href: `/${loc}/series/${seriesCtx.series.slug}/`,
       }
     : rarestTag
       ? {
           name: `#${rarestTag}`,
           url: `${SITE_URL}/${loc}/tags/${encodeURIComponent(rarestTag)}/`,
-          href: `/${loc}/tags/${encodeURIComponent(rarestTag)}`,
+          href: `/${loc}/tags/${encodeURIComponent(rarestTag)}/`,
         }
       : null
 
@@ -215,23 +265,56 @@ export default async function PostPage({ params }: PostProps) {
     '@id': `${postUrl}#article`,
     headline: post.title,
     description: post.seoDescription || post.description,
+    abstract: takeawayRaw || post.seoDescription || post.description,
+    proficiencyLevel: 'Expert',
     datePublished: post.date,
     dateModified: updatedRaw ?? post.date,
     inLanguage: HREFLANG[loc],
+    isAccessibleForFree: true,
     // 번역본은 ko 원문의 번역임을 명시한다 — 같은 글의 5개 사본이 아니라 한 저작물의 번역본들.
     ...(loc !== 'ko' && !isFallback
       ? { translationOfWork: { '@id': `${SITE_URL}/ko/posts/${slug}/#article` } }
       : {}),
     keywords: (post.tags ?? []).join(', '),
-    about: post.tags ?? [],
-    articleSection: dayMeta(post.date).label,
+    about: (post.tags ?? []).map((tg) => ({ '@type': 'Thing', name: tg })),
+    articleSection: seriesCtx ? seriesTitle(seriesCtx.series.slug, loc) : dayMeta(post.date).label,
+    ...(seriesCtx ? { position: seriesCtx.index + 1 } : {}),
     wordCount: post.wordCount,
     ...(readMinutes > 0 ? { timeRequired: `PT${readMinutes}M` } : {}),
     author: { '@id': PERSON_ID },
     publisher: { '@id': ORG_ID },
-    isPartOf: { '@id': WEBSITE_ID },
+    isPartOf: seriesCtx
+      ? [
+          { '@id': WEBSITE_ID },
+          {
+            '@type': 'CreativeWorkSeries',
+            '@id': `${SITE_URL}/${loc}/series/${seriesCtx.series.slug}/#series`,
+            name: seriesTitle(seriesCtx.series.slug, loc),
+            url: `${SITE_URL}/${loc}/series/${seriesCtx.series.slug}/`,
+          },
+        ]
+      : { '@id': WEBSITE_ID },
     url: postUrl,
     mainEntityOfPage: { '@type': 'WebPage', '@id': postUrl },
+    speakable: {
+      '@type': 'SpeakableSpecification',
+      cssSelector: ['article h1', '[data-speakable="summary"]'],
+    },
+    ...(hasPython && isIndexable
+      ? {
+          hasPart: [
+            {
+              '@type': 'SoftwareSourceCode',
+              name: `${post.title} — Python verification script`,
+              programmingLanguage: 'Python',
+              runtimePlatform: 'Python 3 / NumPy',
+              codeSampleType: 'full solution',
+              author: { '@id': PERSON_ID },
+            },
+          ],
+        }
+      : {}),
+    ...(doiCitations.length > 0 ? { citation: doiCitations } : {}),
     image: [
       {
         '@type': 'ImageObject',
@@ -241,6 +324,26 @@ export default async function PostPage({ params }: PostProps) {
       },
     ],
   }
+
+  // 본문 내 실제로 화면에 렌더링되는 질문형 섹션(## ...?)이 2개 이상 있을 때만 FAQPage를 선언한다.
+  const faqJsonLd =
+    isIndexable && qaPairs.length >= 2
+      ? {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          '@id': `${postUrl}#faq`,
+          inLanguage: HREFLANG[loc],
+          isPartOf: { '@id': `${postUrl}#article` },
+          mainEntity: qaPairs.map((qa) => ({
+            '@type': 'Question',
+            name: qa.question,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: qa.answer,
+            },
+          })),
+        }
+      : null
 
   const breadcrumbJsonLd = {
     '@context': 'https://schema.org',
@@ -258,6 +361,9 @@ export default async function PostPage({ params }: PostProps) {
     <article>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(articleJsonLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
+      {faqJsonLd && (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(faqJsonLd) }} />
+      )}
       <ReadingProgress />
       <PostNavShortcuts prevUrl={prevPost ? `/${loc}/posts/${prevPost.slug}` : undefined} nextUrl={nextPost ? `/${loc}/posts/${nextPost.slug}` : undefined} />
       <MarkAsRead id={post.slug} />
@@ -324,11 +430,46 @@ export default async function PostPage({ params }: PostProps) {
       {(() => {
         // 데크는 독자가 처음 읽는 한 문장이다. description은 SERP 스니펫이라
         // 검색으로 들어온 사람에게는 방금 본 문장을 그대로 반복하는 셈이 된다.
-        // takeaway가 있으면 그걸 쓴다 (신규 글부터 — daily-post.md 참고).
-        const dek = (post as unknown as { takeaway?: string }).takeaway || post.description
+        // takeaway가 있으면 시맨틱 핵심 결론 블록(data-speakable="summary")으로 노출해
+        // 독자 스캐닝과 AEO(Featured Snippet · AI Overview · Perplexity 즉답 추출)를 동시에 강화한다.
+        const dek = takeawayRaw || post.description
         if (!dek) return null
+        if (takeawayRaw && isIndexable) {
+          return (
+            <aside
+              aria-label={TAKEAWAY_LABEL[loc]}
+              data-speakable="summary"
+              style={{
+                borderLeft: '2px solid var(--accent)',
+                paddingLeft: 14,
+                margin: '0 0 20px',
+                maxWidth: 680,
+              }}
+            >
+              <div
+                className="mono mb-1 text-[10px] font-semibold uppercase tracking-[0.16em]"
+                style={{ color: 'var(--accent)' }}
+              >
+                {TAKEAWAY_LABEL[loc]}
+              </div>
+              <p
+                style={{
+                  fontSize: 'clamp(1rem, 4.2vw, 17px)',
+                  color: 'var(--text)',
+                  lineHeight: 1.65,
+                  margin: 0,
+                }}
+              >
+                {takeawayRaw}
+              </p>
+            </aside>
+          )
+        }
         return (
-          <p style={{ fontSize: 'clamp(1rem, 4.2vw, 17.5px)', color: 'var(--text-muted)', lineHeight: 1.65, margin: '0 0 18px', maxWidth: 680 }}>
+          <p
+            data-speakable="summary"
+            style={{ fontSize: 'clamp(1rem, 4.2vw, 17.5px)', color: 'var(--text-muted)', lineHeight: 1.65, margin: '0 0 18px', maxWidth: 680 }}
+          >
             {dek}
           </p>
         )
@@ -387,9 +528,37 @@ export default async function PostPage({ params }: PostProps) {
         </div>
       </div>
 
-      <PostSourceLinks locale={loc} slug={post.slug} />
+      <PostSourceLinks locale={loc} slug={post.slug} showMarkdown={isIndexable} />
 
       <Comments slug={post.slug} />
+
+      {relatedTools.length > 0 && (
+        <section className="mt-12" aria-label={RELATED_TOOLS_HEADING[loc]}>
+          <h2 className="mb-3 text-base font-semibold" style={{ color: 'var(--text)' }}>
+            {RELATED_TOOLS_HEADING[loc]}
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {relatedTools.map((tool) => (
+              <Link
+                key={tool.slug}
+                href={`/${loc}/tools/${tool.slug}/`}
+                className="prev-next-card group flex flex-col gap-1 rounded-xl p-4"
+                style={{ border: '1px solid var(--border-soft)', background: 'var(--surface)' }}
+              >
+                <span className="text-sm font-medium leading-snug link-hover-accent group-hover:text-[var(--accent)]" style={{ color: 'var(--text)' }}>
+                  {tool.title[loc] ?? tool.title.en} →
+                </span>
+                <span className="line-clamp-2 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  {tool.desc[loc] ?? tool.desc.en}
+                </span>
+                <span className="mono mt-1 line-clamp-1 text-[10px]" style={{ color: 'var(--text-faint)' }}>
+                  {tool.formula}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       {related.length > 0 && (
         <div className="mt-14">

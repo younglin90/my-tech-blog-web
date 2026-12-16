@@ -1,7 +1,7 @@
 import { allPosts } from 'contentlayer/generated'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import glossary from '@/lib/glossary.json'
 import { GlossaryClient } from '@/components/GlossaryClient'
 import { SITE_URL } from '@/lib/site'
@@ -26,12 +26,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     alternates: {
       canonical: url,
       languages: hreflangAlternates('/glossary'),
+      types: {
+        'text/markdown': `${url}index.md`,
+      },
     },
     openGraph: {
       title,
       description,
       url,
       siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       type: 'website',
     },
     twitter: {
@@ -77,21 +82,36 @@ export default async function Glossary({ params }: Props) {
     name: t(loc, 'glossary.title'),
     description: t(loc, 'glossary.description'),
     url: `${SITE_URL}/${loc}/glossary/`,
-    inLanguage: loc,
+    inLanguage: HREFLANG[loc],
     isPartOf: { '@id': WEBSITE_ID },
-    hasDefinedTerm: entries.map(([term, entry]) => ({
-      '@type': 'DefinedTerm',
-      '@id': `${SITE_URL}/${loc}/glossary/#${encodeURIComponent(term)}`,
-      name: term,
-      description: glossaryText(entry as Entry, loc),
-      inDefinedTermSet: { '@id': `${SITE_URL}/${loc}/glossary/#termset` },
-      ...((entry as Entry).wiki ? { sameAs: (entry as Entry).wiki } : {}),
-    })),
+    hasDefinedTerm: entries.map(([term, entry]) => {
+      const anchor = encodeURIComponent(term.toLowerCase())
+      return {
+        '@type': 'DefinedTerm',
+        '@id': `${SITE_URL}/${loc}/glossary/#${anchor}`,
+        url: `${SITE_URL}/${loc}/glossary/#${anchor}`,
+        name: term,
+        termCode: term,
+        description: glossaryText(entry as Entry, loc),
+        inDefinedTermSet: { '@id': `${SITE_URL}/${loc}/glossary/#termset` },
+        ...((entry as Entry).wiki ? { sameAs: (entry as Entry).wiki } : {}),
+      }
+    }),
+  }
+
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
+      { '@type': 'ListItem', position: 2, name: t(loc, 'glossary.title'), item: `${SITE_URL}/${loc}/glossary/` },
+    ],
   }
 
   return (
     <div>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(glossaryJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
       <h1 className="display mb-2" style={{ fontSize: 32, fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text)' }}>
         {t(loc, 'glossary.title')}
       </h1>

@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { format, parseISO, compareDesc } from 'date-fns'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
 import { ogFallbackImages } from '@/lib/og'
 import { jsonLdHtml, WEBSITE_ID } from '@/lib/jsonld'
@@ -36,7 +36,16 @@ export async function generateMetadata({ params }: TagPageProps): Promise<Metada
       canonical: url,
       languages: hreflangAlternates(`/tags/${tag}`),
     },
-    openGraph: { title, description, url, siteName: SITE_NAMES[loc], type: 'website', images: ogFallbackImages(SITE_URL, loc) },
+    openGraph: {
+      title,
+      description,
+      url,
+      siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
+      type: 'website',
+      images: ogFallbackImages(SITE_URL, loc),
+    },
     twitter: { card: 'summary_large_image', title, description },
   }
 }
@@ -94,7 +103,7 @@ export default async function TagPage({ params }: TagPageProps) {
     '@id': `${SITE_URL}/${loc}/tags/${tag}/#webpage`,
     url: `${SITE_URL}/${loc}/tags/${tag}/`,
     name: `#${decoded}`,
-    inLanguage: loc,
+    inLanguage: HREFLANG[loc],
     isPartOf: { '@id': WEBSITE_ID },
     mainEntity: {
       '@type': 'ItemList',

@@ -3,12 +3,12 @@ import { PostList } from '@/components/PostList'
 import { ContinueReading } from '@/components/ContinueReading'
 import { StartHere } from '@/components/StartHere'
 import { FeaturedCfd } from '@/components/FeaturedCfd'
-import { LOCALES, isLocale, t, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import postIndex from '@/lib/post-index.json'
 import { dedupePostsForLocale } from '@/lib/post-index'
 import type { Metadata } from 'next'
 import { SITE_URL } from '@/lib/site'
-import { jsonLdHtml, PERSON_ID, WEBSITE_ID } from '@/lib/jsonld'
+import { jsonLdHtml, PERSON_ID, WEBSITE_ID, slash } from '@/lib/jsonld'
 
 interface HomeProps {
   params: Promise<{ locale: string }>
@@ -20,25 +20,32 @@ export async function generateStaticParams() {
 
 export async function generateMetadata({ params }: HomeProps): Promise<Metadata> {
   const { locale } = await params
-  const subtitle = t(locale, 'home.subtitle')
-  const homeTitle = `Younglin's CFD Blog — ${subtitle}`
+  const loc: Locale = isLocale(locale) ? locale : 'en'
+  const subtitle = t(loc, 'home.subtitle')
+  const homeTitle = `${SITE_NAMES[loc]} — ${subtitle}`
+  const url = `${SITE_URL}/${loc}/`
   return {
     title: { absolute: homeTitle },
     description: subtitle,
     alternates: {
-      canonical: `${SITE_URL}/${locale}/`,
+      canonical: url,
       languages: hreflangAlternates(''),
     },
     openGraph: {
       type: 'website',
-      url: `${SITE_URL}/${locale}`,
+      url,
+      siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       title: homeTitle,
       description: subtitle,
+      images: [{ url: `${SITE_URL}/${loc}/opengraph-image`, width: 1200, height: 630, alt: homeTitle }],
     },
     twitter: {
       card: 'summary_large_image',
       title: homeTitle,
       description: subtitle,
+      images: [`${SITE_URL}/${loc}/opengraph-image`],
     },
   }
 }
@@ -74,11 +81,21 @@ export default async function Home({ params }: HomeProps) {
     '@type': 'CollectionPage',
     '@id': `${SITE_URL}/${loc}/#webpage`,
     url: `${SITE_URL}/${loc}/`,
-    name: `Younglin's CFD Blog — ${t(loc, 'home.subtitle')}`,
+    name: `${SITE_NAMES[loc]} — ${t(loc, 'home.subtitle')}`,
     description: t(loc, 'home.subtitle'),
-    inLanguage: loc,
+    inLanguage: HREFLANG[loc],
     isPartOf: { '@id': WEBSITE_ID },
     about: { '@id': PERSON_ID },
+    mainEntity: {
+      '@type': 'ItemList',
+      numberOfItems: posts.length,
+      itemListElement: initialPosts.map((p, i) => ({
+        '@type': 'ListItem',
+        position: i + 1,
+        url: slash(`${SITE_URL}${p.url}`),
+        name: p.title,
+      })),
+    },
   }
 
   return (

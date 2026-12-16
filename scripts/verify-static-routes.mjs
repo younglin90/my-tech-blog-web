@@ -35,11 +35,24 @@ for (const f of [
   'index.html',
   'sitemap.xml',
   'robots.txt',
+  'opensearch.xml',
+  'llms.txt',
+  'llms-full.txt',
+  'llms-ko.txt',
+  'llms-en.txt',
+  'llms-ja.txt',
+  'llms-zh.txt',
+  'llms-es.txt',
   'feed.xml',
   'feed-en.xml',
   'feed-ja.xml',
   'feed-zh.xml',
   'feed-es.xml',
+  'feed.json',
+  'feed-en.json',
+  'feed-ja.json',
+  'feed-zh.json',
+  'feed-es.json',
   '_redirects',
 ]) {
   if (!existsSync(join(OUT, f))) fail(`필수 파일 없음: out/${f}`)
@@ -98,10 +111,25 @@ for (const name of present) {
       fail(`sitemap에 올렸는데 noindex: ${url}`)
     }
 
+    // hreflang 링크가 슬래시 없는 리다이렉트 URL을 가리키지 않는지 검증
+    for (const hm of html.matchAll(/<link[^>]+rel="alternate"[^>]+hrefLang="([^"]+)"[^>]+href="([^"]+)"/gi)) {
+      const hrefLang = hm[1]
+      const href = hm[2]
+      // RSS/JSON 피드용 alternate(type="application/...")는 제외하고 HTML 페이지 hreflang만 검사
+      if (href.endsWith('.xml') || href.endsWith('.json') || href.startsWith('/feed')) continue
+      if (!href.endsWith('/')) {
+        fail(`hreflang(${hrefLang}) URL이 슬래시로 끝나지 않음 (${url} → ${href})`)
+      }
+    }
+
     const slugM = rel.match(/\/posts\/([^/]+)\/$/)
     if (slugM) {
       seenSlugs.add(slugM[1])
       if (/^(draft|test)-/.test(slugM[1])) fail(`draft/test 픽스처가 배포에 포함됨: ${url}`)
+      const mdMirror = join(OUT, rel, 'index.md')
+      if (!existsSync(mdMirror)) {
+        fail(`GEO Markdown 미러 없음: ${url}index.md`)
+      }
     }
   }
 

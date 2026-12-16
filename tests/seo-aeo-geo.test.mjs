@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { extractQaPairs, extractDoiCitations, hasExecutablePython, seoDescription } from '../scripts/lib/clean-body.mjs'
+
+const root = new URL('../', import.meta.url)
+const read = (p) => readFileSync(new URL(p, root), 'utf8')
+const locales = ['ko', 'en', 'ja', 'zh', 'es']
+
+const rules = JSON.parse(read('public/_routes.json'))
+const matches = (rule, path) =>
+  rule.endsWith('*') ? path.startsWith(rule.slice(0, -1)) : path === rule
+const invokes = (path) =>
+  rules.include.some((rule) => matches(rule, path)) &&
+  !rules.exclude.some((rule) => matches(rule, path))
+
+test('GEO static assets and OpenSearch bypass Cloudflare Pages Functions (zero Worker invocations)', () => {
+  for (const path of [
+    '/llms.txt',
+    '/llms-full.txt',
+    '/llms-ko.txt',
+    '/llms-en.txt',
+    '/llms-ja.txt',
+    '/llms-zh.txt',
+    '/llms-es.txt',
+    '/feed.json',
+    '/feed-en.json',
+    '/opensearch.xml',
+    '/ko/posts/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/index.md',
+    '/en/posts/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow.md',
+    '/en/tools/y-plus/index.md',
+    '/en/glossary/index.md',
+  ]) {
+    assert.equal(invokes(path), false, `${path} should not invoke Pages Functions`)
+  }
+})
+
+test('Cloudflare _headers declares image/png for every OG image route, noindex for .md mirrors, and XML for opensearch', () => {
+  const headers = read('public/_headers').replace(/\r\n/g, '\n')
+  for (const ogRoute of [
+    '/*/posts/*/opengraph-image',
+    '/*/tools/*/opengraph-image',
+    '/*/series/*/opengraph-image',
+    '/*/about/opengraph-image',
+    '/*/glossary/opengraph-image',
+    '/*/tags/opengraph-image',
+    '/*/viz/opengraph-image',
+    '/*/opengraph-image',
+  ]) {
+    assert.ok(headers.includes(`${ogRoute}\n  Content-Type: image/png`), `missing PNG header for ${ogRoute}`)
+  }
+  assert.ok(headers.includes('/llms.txt\n  Content-Type: text/plain; charset=utf-8'))
+  assert.ok(headers.includes('/llms-*.txt\n  Content-Type: text/plain; charset=utf-8'))
+  assert.ok(headers.includes('/*/posts/*/index.md\n  Content-Type: text/markdown; charset=utf-8\n  X-Robots-Tag: noindex, follow'))
+  assert.ok(headers.includes('/*/posts/*.md\n  Content-Type: text/markdown; charset=utf-8\n  X-Robots-Tag: noindex, follow'))
+  assert.ok(headers.includes('/*/tools/*/index.md\n  Content-Type: text/markdown; charset=utf-8\n  X-Robots-Tag: noindex, follow'))
+  assert.ok(headers.includes('/*/glossary/index.md\n  Content-Type: text/markdown; charset=utf-8\n  X-Robots-Tag: noindex, follow'))
+  assert.ok(headers.includes('/opensearch.xml\n  Content-Type: application/opensearchdescription+xml; charset=utf-8'))
+})
+
+test('AEO body extractors and SERP description engine enrich short descriptions without mid-sentence truncation', () => {
+  const sampleMdx = `---
+title: "Sample Q&A"
+date: 2026-12-16
+description: "Short intro sentence."
+---
+
+This first sentence in the body is deliberately written to be way too long to fit inside a one-hundred-fifty-eight-character SERP snippet budget on its own when combined with the intro sentence above. However, this second sentence fits cleanly within the SERP budget.
+
+## 왜 저마하 유동에서 표준 리만 솔버가 감쇠되는가?
+
+음속 $c$에 비례하는 수치 점성이 유속 $u$보다 훨씬 커져 압력 요동이 과도하게 소산되기 때문이다. 따라서 전처리 행렬로 유효 음속을 유속 스케일로 낮춰야 한다.
+
+## 언제 차단값 ε를 켜야 하는가?
+
+정체점 근처에서 국소 마하수가 0에 가까워지면 전처리 행렬이 특이해진다. 자유류 마하수 기반 하한을 두어 조건수 폭주를 막는다.
+
+참고 문헌: https://doi.org/10.6108/KSPE.2017.21.5.071.
+
+\`\`\`python
+print("ok")
+\`\`\`
+`
+  const qa = extractQaPairs(sampleMdx)
+  assert.equal(qa.length, 2)
+  assert.match(qa[0].question, /왜 저마하 유동에서/)
+  assert.match(qa[0].answer, /수치 점성이/)
+  assert.deepEqual(extractDoiCitations(sampleMdx), ['https://doi.org/10.6108/KSPE.2017.21.5.071'])
+  assert.equal(hasExecutablePython(sampleMdx), true)
+
+  const enriched = seoDescription('Short intro sentence.', sampleMdx, 'en')
+  assert.ok(enriched.includes('However, this second sentence fits cleanly'), `expected fallback to fitting sentence: ${enriched}`)
+})
+
+if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
+  const parseJsonLdBlocks = (html, label) => {
+    const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+    assert.ok(blocks.length >= 1, `expected JSON-LD in ${label}`)
+    return blocks.map((m) => JSON.parse(m[1]))
+  }
+
+  test('robots.txt welcomes search + AI answer crawlers while shielding /admin and /api/', () => {
+    const robots = read('out/robots.txt')
+    for (const bot of [
+      'GPTBot',
+      'OAI-SearchBot',
+      'ClaudeBot',
+      'PerplexityBot',
+      'Google-Extended',
+      'Applebot-Extended',
+      'Meta-ExternalAgent',
+    ]) {
+      assert.ok(robots.includes(`User-Agent: ${bot}`), `missing ${bot} in robots.txt`)
+    }
+    assert.ok(robots.includes('Disallow: /api/'))
+    assert.ok(robots.includes('Sitemap: https://cfdblog.cc/sitemap.xml'))
+  })
+
+  test('all hub, series, verification, tool, glossary, and article pages emit valid JSON-LD, Unicode anchors, and trailing-slash canonicals', () => {
+    const sampleSlug = '2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow'
+    for (const locale of locales) {
+      for (const rel of [
+        `${locale}/index.html`,
+        `${locale}/posts/index.html`,
+        `${locale}/series/index.html`,
+        `${locale}/tools/index.html`,
+        `${locale}/glossary/index.html`,
+        `${locale}/viz/index.html`,
+        `${locale}/tags/index.html`,
+        `${locale}/about/index.html`,
+        `${locale}/verification/index.html`,
+        `${locale}/privacy/index.html`,
+        `${locale}/tools/y-plus/index.html`,
+        `${locale}/posts/${sampleSlug}/index.html`,
+      ]) {
+        const html = read(`out/${rel}`)
+        const canon = html.match(/<link rel="canonical" href="([^"]+)"/)?.[1]
+        assert.ok(canon && canon.endsWith('/'), `canonical must end with slash in ${rel}: ${canon}`)
+        assert.ok(html.includes('href="/opensearch.xml"'), `missing OpenSearch link in ${rel}`)
+        const schemas = parseJsonLdBlocks(html, rel)
+        assert.ok(schemas.some((s) => s['@type'] === 'Person' && s['@id'] === 'https://cfdblog.cc/#person'), rel)
+        assert.ok(
+          schemas.some(
+            (s) =>
+              s['@type'] === 'Organization' &&
+              s.publishingPrinciples &&
+              s.correctionsPolicy,
+          ),
+          rel,
+        )
+      }
+
+      // Verification Dataset schema check
+      const verSchemas = parseJsonLdBlocks(read(`out/${locale}/verification/index.html`), `${locale}/verification`)
+      const dataset = verSchemas.find((s) => s['@type'] === 'Dataset')
+      assert.ok(dataset, `missing Dataset JSON-LD in ${locale}/verification`)
+      assert.equal(dataset.distribution.length, 2)
+
+      // Tool WebApplication + 3-item FAQPage schema + internal article links + no zero-price Offer
+      const toolHtml = read(`out/${locale}/tools/y-plus/index.html`)
+      const toolSchemas = parseJsonLdBlocks(toolHtml, `${locale}/tools/y-plus`)
+      const webApp = toolSchemas.find((s) => s['@type'] === 'WebApplication')
+      const toolFaq = toolSchemas.find((s) => s['@type'] === 'FAQPage')
+      assert.ok(webApp, `missing WebApplication JSON-LD in ${locale}/tools/y-plus`)
+      assert.ok(toolFaq && toolFaq.mainEntity.length === 3, `missing 3-item FAQPage JSON-LD in ${locale}/tools/y-plus`)
+      assert.equal(webApp.offers, undefined, 'zero-price Offer must not reappear on free tools')
+      assert.match(toolHtml, new RegExp(`href="/${locale}/posts/2026-`), 'tool page should cross-link to verified articles')
+      assert.ok(
+        toolHtml.includes(`https://cfdblog.cc/${locale}/tools/y-plus/index.md`),
+        'tool page must expose Markdown alternate link',
+      )
+
+      // Glossary DefinedTerm deep-link anchor matches lowercase DOM id + Markdown dictionary
+      const glossaryHtml = read(`out/${locale}/glossary/index.html`)
+      const glossarySchemas = parseJsonLdBlocks(glossaryHtml, `${locale}/glossary`)
+      const termSet = glossarySchemas.find((s) => s['@type'] === 'DefinedTermSet')
+      assert.ok(termSet && termSet.hasDefinedTerm.length > 100, `missing DefinedTermSet in ${locale}/glossary`)
+      for (const term of termSet.hasDefinedTerm.slice(0, 15)) {
+        const frag = decodeURIComponent(term['@id'].split('#')[1])
+        assert.equal(frag, frag.toLowerCase(), `DefinedTerm fragment must be lowercase to match DOM id: ${term['@id']}`)
+      }
+      assert.ok(existsSync(new URL(`out/${locale}/glossary/index.md`, root)), `missing glossary index.md for ${locale}`)
+      assert.ok(existsSync(new URL(`out/${locale}/tools/y-plus/index.md`, root)), `missing tool index.md for ${locale}`)
+
+      // Article AEO + scholarly citation meta + Markdown alternate link + non-empty Unicode H2 IDs (ko/en/ja/zh/es)
+      const artHtml = read(`out/${locale}/posts/${sampleSlug}/index.html`)
+      const mdxStart = artHtml.indexOf('class="mdx ')
+      assert.ok(mdxStart > 0, `expected .mdx container in ${locale}`)
+      const h2Ids = [...artHtml.slice(mdxStart).matchAll(/<h2[^>]*\sid="([^"]*)"/g)].map((m) => m[1])
+      assert.ok(
+        h2Ids.length >= 3 && h2Ids.every((id) => id.length >= 1),
+        `MDX H2 anchors must not be stripped in ${locale}: ${JSON.stringify(h2Ids)}`,
+      )
+      const artSchemas = parseJsonLdBlocks(artHtml, `${locale}/posts/${sampleSlug}`)
+      const techArticle = artSchemas.find((s) => s['@type'] === 'TechArticle')
+      assert.ok(techArticle?.abstract, 'TechArticle must include abstract')
+      assert.ok(techArticle?.speakable, 'TechArticle must include SpeakableSpecification')
+      assert.ok(Array.isArray(techArticle?.hasPart), 'Python-backed TechArticle must expose SoftwareSourceCode hasPart')
+      assert.ok(artHtml.includes('data-speakable="summary"'), 'article must expose speakable summary block')
+      assert.ok(artHtml.includes('name="citation_title"'), 'article must expose Highwire citation_title meta')
+      assert.ok(artHtml.includes('name="citation_author" content="Yoo, Young-Lin"'), 'article must expose citation_author')
+      assert.ok(
+        artHtml.includes(`type="text/markdown"`) &&
+          artHtml.includes(`https://cfdblog.cc/${locale}/posts/${sampleSlug}/index.md`),
+        'article must expose <link rel="alternate" type="text/markdown">',
+      )
+    }
+  })
+
+  test('every indexed technical article across all 5 locales carries a non-empty AEO takeaway', () => {
+    const generated = JSON.parse(read('.contentlayer/generated/Post/_index.json'))
+    const indexed = generated.filter((p) => !p.draft && !p.noindex && !p.editorialOnly)
+    assert.ok(indexed.length >= 690)
+    const missing = indexed.filter((p) => !p.takeaway || !String(p.takeaway).trim())
+    assert.deepEqual(
+      missing.map((p) => `${p.locale}/${p.slug}`),
+      [],
+      'all indexed technical articles must carry a non-empty takeaway',
+    )
+  })
+
+  test('GEO llms.txt suite and lossless Markdown mirrors for articles, calculators, and glossary are generated cleanly', () => {
+    const llms = read('out/llms.txt')
+    assert.match(llms, /^# Younglin's CFD Blog/m)
+    assert.match(llms, /^> Multilingual computational fluid dynamics/m)
+    assert.ok(llms.includes('https://cfdblog.cc/llms-full.txt'))
+    assert.ok(llms.includes('https://cfdblog.cc/en/glossary/index.md'))
+
+    const llmsFull = read('out/llms-full.txt')
+    assert.ok(llmsFull.length > 200_000, 'llms-full.txt should contain the full verified corpus')
+
+    const sampleSlug = '2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow'
+    for (const locale of locales) {
+      const locIndex = read(`out/llms-${locale}.txt`)
+      assert.ok(locIndex.includes(`/${locale}/posts/${sampleSlug}/index.md`), `llms-${locale}.txt missing article`)
+      assert.ok(locIndex.includes(`/${locale}/tools/y-plus/index.md`), `llms-${locale}.txt missing tool spec`)
+      const mdMirror = read(`out/${locale}/posts/${sampleSlug}/index.md`)
+      assert.doesNotMatch(mdMirror, /^import\s+.*from\s+/m, 'JSX imports must be stripped from .md mirror')
+      assert.ok(mdMirror.includes('```python'), 'Python code block must be preserved in .md mirror')
+      assert.ok(mdMirror.includes('$$'), 'LaTeX display equations must be preserved in .md mirror')
+      assert.ok(mdMirror.includes('```bibtex'), 'BibTeX citation block must be present in .md mirror')
+      assert.ok(existsSync(new URL(`out/${locale}/posts/${sampleSlug}.md`, root)), 'sibling .md mirror should exist')
+    }
+  })
+
+  test('RSS and JSON feeds use canonical trailing-slash URLs and exclude editorialOnly notes', () => {
+    const rss = read('out/feed.xml')
+    const jsonFeed = JSON.parse(read('out/feed-en.json'))
+    assert.doesNotMatch(rss, /<link>https:\/\/cfdblog\.cc\/ko\/posts\/[^<]+(?<!\/)<\/link>/)
+    assert.ok(jsonFeed.items.length > 100)
+    for (const item of jsonFeed.items.slice(0, 20)) {
+      assert.ok(item.url.endsWith('/'), `JSON feed URL must end with slash: ${item.url}`)
+      assert.ok(item._markdown_url.endsWith('/index.md'), 'JSON feed should expose _markdown_url')
+    }
+  })
+}

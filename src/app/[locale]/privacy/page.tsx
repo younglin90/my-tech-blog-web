@@ -1,8 +1,10 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { LOCALES, SITE_NAMES, hreflangAlternates, isLocale, type Locale } from '@/lib/i18n'
+import { LOCALES, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, isLocale, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
+import { ogFallbackImages } from '@/lib/og'
+import { jsonLdHtml, WEBSITE_ID } from '@/lib/jsonld'
 
 interface PrivacyProps {
   params: Promise<{ locale: string }>
@@ -214,7 +216,16 @@ export async function generateMetadata({ params }: PrivacyProps): Promise<Metada
     title: copy.title,
     description: copy.description,
     alternates: { canonical: url, languages: hreflangAlternates('/privacy') },
-    openGraph: { title: copy.title, description: copy.description, url, siteName: SITE_NAMES[loc], type: 'website' },
+    openGraph: {
+      title: copy.title,
+      description: copy.description,
+      url,
+      siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
+      type: 'website',
+      images: ogFallbackImages(SITE_URL, loc),
+    },
     twitter: { card: 'summary_large_image', title: copy.title, description: copy.description },
   }
 }
@@ -224,9 +235,31 @@ export default async function PrivacyPage({ params }: PrivacyProps) {
   if (!isLocale(locale)) notFound()
   const loc = locale as Locale
   const copy = COPY[loc]
+  const pageUrl = `${SITE_URL}/${loc}/privacy/`
+  const webPageJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${pageUrl}#webpage`,
+    url: pageUrl,
+    name: copy.title,
+    description: copy.description,
+    inLanguage: HREFLANG[loc],
+    dateModified: '2026-12-10',
+    isPartOf: { '@id': WEBSITE_ID },
+  }
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
+      { '@type': 'ListItem', position: 2, name: copy.title, item: pageUrl },
+    ],
+  }
 
   return (
     <article className="py-6">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(webPageJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
       <div className="mono text-[11px] font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--accent)' }}>
         {copy.eyebrow}
       </div>

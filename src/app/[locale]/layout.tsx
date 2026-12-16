@@ -1,4 +1,4 @@
-import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { jsonLdHtml, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: LocaleLayoutProps): Promise<M
   const loc = locale as Locale
   const siteName = SITE_NAMES[loc]
   const description = t(loc, 'home.subtitle')
-  const url = `${SITE_URL}/${loc}`
+  const url = `${SITE_URL}/${loc}/`
 
   return {
     title: { default: siteName, template: `%s | ${siteName}` },
@@ -34,16 +34,18 @@ export async function generateMetadata({ params }: LocaleLayoutProps): Promise<M
       url,
       siteName,
       locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       type: 'website',
       // 자식 라우트가 자기 opengraph-image를 갖고 있지 않으면 이걸 물려받는다.
       // 태그 상세 약 1,970개마다 카드를 굽는 건 빌드 시간·파일 수 대비 이득이 없고,
       // 대부분 noindex 대상이다. 공유될 때 빈 카드로 나가지 않게만 보장한다.
-      images: [{ url: `${SITE_URL}/${loc}/opengraph-image`, width: 1200, height: 630 }],
+      images: [{ url: `${SITE_URL}/${loc}/opengraph-image`, width: 1200, height: 630, alt: siteName }],
     },
     twitter: {
       card: 'summary_large_image',
       title: siteName,
       description,
+      images: [`${SITE_URL}/${loc}/opengraph-image`],
     },
   }
 }
@@ -61,19 +63,35 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
     '@type': 'Person',
     '@id': PERSON_ID,
     name: 'Young-Lin Yoo',
-    alternateName: ['Younglin', '유영린'],
+    alternateName: ['Younglin Yoo', 'Younglin', '유영린'],
+    jobTitle: 'Computational Fluid Dynamics Researcher',
+    description:
+      'CFD researcher specializing in compressible multiphase flows, Riemann solvers, interface capturing, and reproducible numerical experiments.',
     url: `${SITE_URL}/en/about/`,
-    sameAs: ['https://github.com/younglin90'],
-    knowsLanguage: [...LOCALES],
+    sameAs: [
+      'https://github.com/younglin90',
+      'https://doi.org/10.6108/KSPE.2017.21.5.071',
+    ],
+    knowsLanguage: LOCALES.map((l) => HREFLANG[l]),
     knowsAbout: [
       'Computational Fluid Dynamics',
       'Compressible Multiphase Flow',
       'Riemann Solvers',
       'Interface Capturing',
+      'Lattice Boltzmann Method',
       'OpenFOAM',
       'Numerical Methods',
       'Finite Volume Method',
       'Discontinuous Galerkin Method',
+      'Low-Mach Preconditioning',
+    ],
+    subjectOf: [
+      {
+        '@type': 'ScholarlyArticle',
+        '@id': 'https://doi.org/10.6108/KSPE.2017.21.5.071',
+        url: 'https://doi.org/10.6108/KSPE.2017.21.5.071',
+        sameAs: 'https://doi.org/10.6108/KSPE.2017.21.5.071',
+      },
     ],
   }
 
@@ -82,8 +100,12 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
     '@type': 'Organization',
     '@id': ORG_ID,
     name: "Younglin's CFD Blog",
-    alternateName: ["영린's CFD Blog"],
+    alternateName: ["영린's CFD Blog", 'CFD.Lab', 'cfdblog.cc'],
     url: `${SITE_URL}/`,
+    sameAs: [
+      'https://github.com/younglin90',
+      'https://github.com/younglin90/my-tech-blog-web',
+    ],
     logo: {
       '@type': 'ImageObject',
       url: `${SITE_URL}/icon-512.png`,
@@ -91,18 +113,29 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
       height: 512,
     },
     founder: { '@id': PERSON_ID },
+    publishingPrinciples: `${SITE_URL}/${loc}/about/#editorial-practice`,
+    correctionsPolicy: `${SITE_URL}/${loc}/about/#reading-and-corrections`,
   }
 
-  // WebSite 노드는 사이트에 하나뿐이다. 하나의 @id가 다섯 언어를 동시에 뜻할 수 없으므로
-  // inLanguage는 붙이지 않는다 (locale별 언어 선언은 각 페이지의 inLanguage가 담당).
+  // WebSite 노드는 사이트에 하나뿐이다. 지원 5개 언어를 배열로 명시하고 도구 검색 엔드포인트를 연결한다.
   const websiteJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
     '@id': WEBSITE_ID,
     url: `${SITE_URL}/`,
     name: "Younglin's CFD Blog",
-    alternateName: ["영린's CFD Blog", 'cfdblog.cc'],
+    alternateName: ["영린's CFD Blog", 'CFD.Lab', 'cfdblog.cc'],
+    inLanguage: LOCALES.map((l) => HREFLANG[l]),
+    author: { '@id': PERSON_ID },
     publisher: { '@id': ORG_ID },
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: {
+        '@type': 'EntryPoint',
+        urlTemplate: `${SITE_URL}/${loc}/tools/?q={search_term_string}`,
+      },
+      'query-input': 'required name=search_term_string',
+    },
   }
 
   return (

@@ -23,23 +23,26 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
   const resolvedId = typeof id === 'string' ? id : await id
   const locale = resolvedId as (typeof LOCALES)[number]
 
-  // ko 베이스 + 해당 locale 덮어쓰기 → 같은 slug 중복 제거
-  const bySlug = new Map<string, typeof allPosts[number]>()
-  allPosts.filter((p) => !p.draft && p.locale === 'ko').forEach((p) => bySlug.set(p.slug, p))
-  if (locale !== 'ko') {
-    allPosts.filter((p) => !p.draft && p.locale === locale).forEach((p) => bySlug.set(p.slug, p))
+  // 실제 해당 locale에 발행된 색인 적격 포스트만 모은다.
+  // ko fallback으로 렌더되는 미번역 경로는 PostPage에서 noindex 처리되므로
+  // sitemap과 hreflang 클러스터에서도 제외해 모순 신호를 원천 차단한다.
+  const indexableAll = allPosts.filter((post) => !post.draft && !(post?.noindex || post?.editorialOnly))
+  const localesBySlug = new Map<string, Set<string>>()
+  for (const p of indexableAll) {
+    if (!localesBySlug.has(p.slug)) localesBySlug.set(p.slug, new Set())
+    localesBySlug.get(p.slug)!.add(p.locale)
   }
-  const posts = Array.from(bySlug.values())
-  const slugs = posts.map((p) => p.slug)
+
+  const posts = indexableAll.filter((p) => p.locale === locale)
   // next.config.ts의 trailingSlash: true 때문에 각 페이지가 스스로 선언하는 canonical은
   // 항상 슬래시로 끝난다. sitemap의 <loc>도 바이트 단위로 같아야 하므로 여기서 맞춘다.
   const u = (path: string) => `${SITE_URL}/${locale}${path}/`
 
   // hreflang alternates: 각 URL에 대해 5개 locale 전부 + x-default.
   // 자기 자신도 포함해야(self-referential) Google이 클러스터를 인정한다.
-  const alternateLanguages = (path: string) => ({
-    ...Object.fromEntries(LOCALES.map((l) => [l, `${SITE_URL}/${l}${path}/`])),
-    'x-default': `${SITE_URL}/en${path}/`,
+  const alternateLanguages = (path: string, availableLocales: readonly string[] = LOCALES) => ({
+    ...Object.fromEntries(availableLocales.map((l) => [l, `${SITE_URL}/${l}${path}/`])),
+    'x-default': `${SITE_URL}/${availableLocales.includes('en') ? 'en' : availableLocales[0]}${path}/`,
   })
 
   // lastmod는 "정확할 때만" 가치가 있다. 전부 오늘 날짜로 찍으면 Google은 그 사이트의
@@ -58,6 +61,7 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
     lastModified: siteUpdated,
     changeFrequency: 'daily',
     priority: 1.0,
+    images: [`${SITE_URL}/${locale}/opengraph-image`],
     alternates: { languages: alternateLanguages('') },
   })
 
@@ -67,6 +71,7 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
     lastModified: siteUpdated,
     changeFrequency: 'monthly',
     priority: 0.5,
+    images: [`${SITE_URL}/${locale}/about/opengraph-image`],
     alternates: { languages: alternateLanguages('/about') },
   })
 
@@ -82,17 +87,23 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
     lastModified: siteUpdated,
     changeFrequency: 'weekly',
     priority: 0.6,
+    images: [`${SITE_URL}/${locale}/tags/opengraph-image`],
     alternates: { languages: alternateLanguages('/tags') },
   })
 
   // 정적 허브 페이지 — 검색엔진이 발견하도록 명시.
   // 전부 포스트 목록을 렌더하므로 최신 글 날짜가 곧 이 페이지들의 lastmod다.
+  const hubImages: Partial<Record<'/posts' | '/viz' | '/glossary' | '/series', string[]>> = {
+    '/viz': [`${SITE_URL}/${locale}/viz/opengraph-image`],
+    '/glossary': [`${SITE_URL}/${locale}/glossary/opengraph-image`],
+  }
   for (const path of ['/posts', '/viz', '/glossary', '/series'] as const) {
     entries.push({
       url: u(path),
       lastModified: siteUpdated,
       changeFrequency: 'weekly',
       priority: 0.6,
+      ...(hubImages[path] ? { images: hubImages[path] } : {}),
       alternates: { languages: alternateLanguages(path) },
     })
   }
@@ -111,13 +122,14 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
     alternates: { languages: alternateLanguages('/verification') },
   })
 
-  // 각 계산기 도구 (9개) — 빌드 시 정적 생성됨
+  // 각 계산기 도구 — 빌드 시 정적 생성됨
   for (const tool of visibleCalculators()) {
     const toolPath = `/tools/${tool.slug}`
     entries.push({
       url: u(toolPath),
       changeFrequency: 'monthly',
-      priority: 0.5,
+      priority: 0.6,
+      images: [`${SITE_URL}/${locale}/tools/${tool.slug}/opengraph-image`],
       alternates: { languages: alternateLanguages(toolPath) },
     })
   }
@@ -131,18 +143,18 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
       url: u(seriesPath),
       lastModified: newest(posts.filter((p) => seriesSlugs.has(p.slug))),
       changeFrequency: 'monthly',
-      priority: 0.5,
+      priority: 0.6,
+      images: [`${SITE_URL}/${locale}/series/${series.slug}/opengraph-image`],
       alternates: { languages: alternateLanguages(seriesPath) },
     })
   }
 
-  for (const slug of slugs) {
-    const post = posts.find((p) => p.slug === slug)
-    // 페이지가 스스로 noindex인 글은 sitemap에 넣지 않는다 (crawl invariants와 일치).
-    if (post?.noindex || post?.editorialOnly) continue
+  for (const post of posts) {
+    const slug = post.slug
     // updated 필드가 있으면 그것을 우선 사용 (검색엔진에 글 수정을 알림)
     const updatedRaw = (post as unknown as { updated?: string })?.updated
-    const lastMod = updatedRaw ? new Date(updatedRaw) : post ? new Date(post.date) : new Date()
+    const lastMod = updatedRaw ? new Date(updatedRaw) : new Date(post.date)
+    const avail = LOCALES.filter((l) => localesBySlug.get(slug)?.has(l))
     entries.push({
       url: u(`/posts/${slug}`),
       lastModified: lastMod,
@@ -150,7 +162,7 @@ export default async function sitemap({ id }: SitemapProps): Promise<MetadataRou
       priority: 0.8,
       // Google 이미지 검색 인덱싱 — 각 포스트의 OG 이미지를 sitemap에 명시
       images: [`${SITE_URL}/${locale}/posts/${slug}/opengraph-image`],
-      alternates: { languages: alternateLanguages(`/posts/${slug}`) },
+      alternates: { languages: alternateLanguages(`/posts/${slug}`, avail.length ? avail : [locale]) },
     })
   }
 

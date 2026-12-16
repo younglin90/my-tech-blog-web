@@ -1,16 +1,72 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { CALCULATORS, getCategoryLabel } from '@/lib/calculators'
 import { CALCULATOR_COMPONENTS } from '@/components/calculators'
 import { ToolFormula } from '@/components/ToolFormula'
 import { ToolInsightPanel } from '@/components/ToolInsightPanel'
-import { ToolGuide } from '@/components/ToolGuide'
+import { ToolGuide, getToolGuideCopy } from '@/components/ToolGuide'
 import { ToolViewTracker } from '@/components/ToolViewTracker'
 import { CfdReviewCallout } from '@/components/CfdReviewCallout'
 import { SITE_URL } from '@/lib/site'
 import { jsonLdHtml, slash, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
+import { getRelatedPostsForTool } from '@/lib/tool-post-links'
+
+const RELATED_ARTICLES_HEADING: Record<Locale, string> = {
+  ko: '관련 검증 아티클',
+  en: 'Related Verified Articles',
+  ja: '関連する検証記事',
+  zh: '相关验证文章',
+  es: 'Artículos Verificados Relacionados',
+}
+
+const TOOL_INTENT_RE: Record<Locale, RegExp> = {
+  ko: /(계산기|시각화|분석기|플래너|스위트|맵|추정)/i,
+  en: /(calculator|visualizer|analyzer|planner|suite|estimator|map|solver)/i,
+  ja: /(計算|可視化|解析|プランナー|スイート|マップ)/i,
+  zh: /(计算|可视化|分析|规划|套件|图)/i,
+  es: /(calculadora|visualizador|analizador|planificador|suite|mapa)/i,
+}
+
+function buildToolSerpTitle(rawTitle: string, loc: Locale): string {
+  if (TOOL_INTENT_RE[loc].test(rawTitle)) return rawTitle
+  switch (loc) {
+    case 'ko':
+      return `${rawTitle} 계산기`
+    case 'en':
+      return `${rawTitle} Calculator`
+    case 'ja':
+      return `${rawTitle} 計算ツール`
+    case 'zh':
+      return `${rawTitle}计算器`
+    case 'es':
+      return `Calculadora de ${rawTitle}`
+  }
+}
+
+function buildToolSerpDescription(rawDesc: string, formula: string, loc: Locale): string {
+  const budget = loc === 'en' || loc === 'es' ? 158 : 88
+  const shortFormula = formula.split(/\s{2,}|,\s+/)[0]?.trim() ?? ''
+  if (!shortFormula || rawDesc.length >= budget - 14) return rawDesc
+  const candidate = `${rawDesc} (${shortFormula})`
+  return candidate.length <= budget ? candidate : rawDesc
+}
+
+function buildToolFormulaQuestion(rawTitle: string, loc: Locale): string {
+  switch (loc) {
+    case 'ko':
+      return `${rawTitle} 계산에 사용되는 지배 공식은 무엇인가요?`
+    case 'en':
+      return `What governing formula does the ${rawTitle} calculator use?`
+    case 'ja':
+      return `${rawTitle}の計算に使われる支配式は何ですか？`
+    case 'zh':
+      return `${rawTitle}计算器使用的控制公式是什么？`
+    case 'es':
+      return `¿Qué fórmula gobernante utiliza la calculadora de ${rawTitle}?`
+  }
+}
 
 interface Props {
   params: Promise<{ locale: string; slug: string }>
@@ -26,27 +82,38 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!c) return {}
   const loc = isLocale(locale) ? locale : 'en'
   const canonicalSlug = c.aliasOf ?? slug
-  const title = c.title[loc] ?? c.title.en
-  const description = c.desc[loc] ?? c.desc.en
+  const rawTitle = c.title[loc] ?? c.title.en
+  const rawDesc = c.desc[loc] ?? c.desc.en
+  const title = buildToolSerpTitle(rawTitle, loc)
+  const description = buildToolSerpDescription(rawDesc, c.formula, loc)
   const url = slash(`${SITE_URL}/${locale}/tools/${canonicalSlug}`)
+  const ogImgUrl = `${SITE_URL}/${locale}/tools/${canonicalSlug}/opengraph-image`
   return {
     title,
     description,
+    keywords: c.tags,
     alternates: {
       canonical: url,
       languages: hreflangAlternates(`/tools/${canonicalSlug}`),
+      types: {
+        'text/markdown': `${url}index.md`,
+      },
     },
     openGraph: {
       title,
       description,
       url,
       siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       type: 'website',
+      images: [{ url: ogImgUrl, width: 1200, height: 630, alt: title }],
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
+      images: [ogImgUrl],
     },
   }
 }
@@ -80,23 +147,70 @@ export default async function CalculatorPage({ params }: Props) {
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 4)
+  const relatedArticles = getRelatedPostsForTool(loc, canonicalMeta, 3)
   const toolUrl = `${SITE_URL}/${loc}/tools/${canonicalSlug}/`
+  const rawTitle = canonicalMeta.title[loc] ?? canonicalMeta.title.en
+  const rawDesc = canonicalMeta.desc[loc] ?? canonicalMeta.desc.en
+  const { guide, headings } = getToolGuideCopy(canonicalMeta.category, loc)
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
     '@id': `${toolUrl}#app`,
-    name: canonicalMeta.title[loc] ?? canonicalMeta.title.en,
-    description: canonicalMeta.desc[loc] ?? canonicalMeta.desc.en,
+    name: buildToolSerpTitle(rawTitle, loc),
+    alternateName: rawTitle,
+    description: rawDesc,
     applicationCategory: 'DeveloperApplication',
     applicationSubCategory: getCategoryLabel(meta.category, loc),
     operatingSystem: 'Any',
     browserRequirements: 'Requires JavaScript',
+    isAccessibleForFree: true,
     url: toolUrl,
-    inLanguage: loc,
+    inLanguage: HREFLANG[loc],
     keywords: meta.tags.join(', '),
+    featureList: [
+      `Formula: ${canonicalMeta.formula}`,
+      getCategoryLabel(meta.category, loc),
+      ...canonicalMeta.tags,
+    ],
+    image: `${SITE_URL}/${loc}/tools/${canonicalSlug}/opengraph-image`,
     isPartOf: { '@id': WEBSITE_ID },
     publisher: { '@id': ORG_ID },
     author: { '@id': PERSON_ID },
+  }
+
+  // 화면에 실제로 렌더링되는 ToolFormula + ToolGuide(결과 읽는 법 · 적용 한계)와 1:1 일치하는 FAQ 스키마
+  const faqJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    '@id': `${toolUrl}#faq`,
+    inLanguage: HREFLANG[loc],
+    isPartOf: { '@id': `${toolUrl}#app` },
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: buildToolFormulaQuestion(rawTitle, loc),
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: `${rawDesc} (${canonicalMeta.formula})`,
+        },
+      },
+      {
+        '@type': 'Question',
+        name: `${headings.read} — ${rawTitle}`,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: guide.read,
+        },
+      },
+      {
+        '@type': 'Question',
+        name: `${headings.limit} — ${rawTitle}`,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: guide.limit,
+        },
+      },
+    ],
   }
 
   // BreadcrumbList는 최상위 노드여야 Google이 브레드크럼 리치 결과로 인식한다.
@@ -107,18 +221,25 @@ export default async function CalculatorPage({ params }: Props) {
     itemListElement: [
       { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
       { '@type': 'ListItem', position: 2, name: t(loc, 'nav.tools'), item: `${SITE_URL}/${loc}/tools/` },
-      { '@type': 'ListItem', position: 3, name: canonicalMeta.title[loc] ?? canonicalMeta.title.en, item: toolUrl },
+      { '@type': 'ListItem', position: 3, name: rawTitle, item: toolUrl },
     ],
   }
 
   return (
     <div>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(faqJsonLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
       <ToolViewTracker slug={meta.slug} />
-      <Link href={`/${loc}/tools`} className="mono mb-3 inline-block" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-        ←
-      </Link>
+      <nav aria-label="Breadcrumb" className="mb-3 flex flex-wrap items-center gap-x-2 text-xs" style={{ color: 'var(--text-faint)' }}>
+        <Link href={`/${loc}/`} className="link-hover-text inline-flex min-h-9 items-center">
+          {SITE_NAMES[loc]}
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link href={`/${loc}/tools/`} className="link-hover-text-accent inline-flex min-h-9 items-center">
+          {t(loc, 'nav.tools')}
+        </Link>
+      </nav>
       <div className="grid gap-6 xl:grid-cols-[1fr,280px]">
         <div>
           <h1 className="display mb-2" style={{ fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text)' }}>
@@ -243,6 +364,27 @@ export default async function CalculatorPage({ params }: Props) {
                       style={{ color: 'var(--text-muted)' }}
                     >
                       <span className="line-clamp-1">{tool.title[loc] ?? tool.title.en}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {relatedArticles.length > 0 && (
+            <div className="rounded-xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+              <div className="mb-2 text-[10px] uppercase tracking-widest" style={{ color: 'var(--text-faint)' }}>
+                {RELATED_ARTICLES_HEADING[loc]}
+              </div>
+              <ul className="space-y-2">
+                {relatedArticles.map((article) => (
+                  <li key={article.slug}>
+                    <Link
+                      href={`/${loc}/posts/${article.slug}/`}
+                      className="block rounded-md px-2 py-1.5 text-sm leading-snug link-hover-accent"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span className="line-clamp-2">{article.title}</span>
                     </Link>
                   </li>
                 ))}

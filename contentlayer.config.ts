@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import rehypeKatex from 'rehype-katex'
 import rehypePrettyCode from 'rehype-pretty-code'
 import readingTime from 'reading-time'
-import { seoDescription } from './scripts/lib/clean-body.mjs'
+import { seoDescription, hasExecutablePython, extractDoiCitations, extractQaPairs } from './scripts/lib/clean-body.mjs'
 
 const LOCALE_RE = /^(ko|en|ja|zh|es)\//
 const extractLocale = (raw: string): string => raw.match(LOCALE_RE)?.[1] ?? 'ko'
@@ -98,7 +98,24 @@ export const Post = defineDocumentType(() => ({
     seoDescription: {
       type: 'string',
       resolve: (post) =>
-        seoDescription(post.description, post.body.raw, extractLocale(post._raw.flattenedPath)),
+        seoDescription(
+          post.description,
+          post.body.raw,
+          extractLocale(post._raw.flattenedPath),
+          post.takeaway ?? '',
+        ),
+    },
+    hasPython: {
+      type: 'boolean',
+      resolve: (post) => hasExecutablePython(post.body.raw),
+    },
+    doiCitations: {
+      type: 'json',
+      resolve: (post) => extractDoiCitations(post.body.raw),
+    },
+    qaPairs: {
+      type: 'json',
+      resolve: (post) => extractQaPairs(post.body.raw),
     },
   },
 }))

@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { localePathPrefix } from '@/lib/i18n'
+import { SITE_URL } from '@/lib/site'
 
 interface Props {
   title: string
@@ -14,14 +15,14 @@ interface Props {
 function generateBibTeX({ title, date, slug, author, url }: Props & { url: string }) {
   const year = date.slice(0, 4)
   const month = date.slice(5, 7)
-  const key = `younglin${year}_${slug.replace(/-/g, '_').slice(0, 20)}`
+  const key = `yoo${year}_${slug.replace(/^\d{4}-\d{2}-\d{2}-/, '').replace(/-/g, '_').slice(0, 24)}`
   return `@misc{${key},
-  author    = {${author ?? 'Younglin'}},
-  title     = {{${title}}},
-  year      = {${year}},
-  month     = {${month}},
-  url       = {${url}},
-  note      = {CFD.Lab blog post}
+  author       = {${author ?? 'Yoo, Young-Lin'}},
+  title        = {{${title}}},
+  year         = {${year}},
+  month        = {${month}},
+  howpublished = {Younglin's CFD Blog (cfdblog.cc)},
+  url          = {${url}}
 }`
 }
 
@@ -30,7 +31,8 @@ export function CiteButton({ title, date, slug, author }: Props) {
   const [copied, setCopied] = useState(false)
   const pathname = usePathname() ?? '/'
   const { locale } = localePathPrefix(pathname)
-  const url = typeof window !== 'undefined' ? window.location.href : `/${locale}/posts/${slug}`
+  const canonicalUrl = `${SITE_URL}/${locale}/posts/${slug}/`
+  const url = typeof window !== 'undefined' ? window.location.origin + `/${locale}/posts/${slug}/` : canonicalUrl
 
   const bibtex = generateBibTeX({ title, date, slug, author, url })
 

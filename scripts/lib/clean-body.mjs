@@ -47,16 +47,19 @@ export function sentences(clean) {
 
 // SERP 스니펫 예산. Google은 픽셀 폭으로 자르므로 정확한 값은 없지만,
 // CJK는 글자당 폭이 약 2배라 라틴 문자 기준의 절반쯤에서 잘린다.
-const BUDGET = { ko: 80, ja: 80, zh: 80, en: 155, es: 155 }
+const BUDGET = { ko: 86, ja: 86, zh: 84, en: 158, es: 158 }
+const MIN_IDEAL = { ko: 52, ja: 52, zh: 46, en: 105, es: 105 }
 
 /**
  * frontmatter description을 SERP 예산에 맞춰 양방향으로 조정한다.
- *  - 짧으면: 본문 첫 문장들을 온전한 문장 단위로 이어 붙인다.
+ *  - 짧으면: 본문 앞부분 문장들을 순회하며 예산 안에 들어오는 온전한 문장을 이어 붙인다.
+ *    (예전에는 첫 문장 하나가 길면 즉시 break해 뒤의 알맞은 문장을 놓쳐 32%의 글이 짧은 스니펫으로 남았다.)
  *  - 길면:  예산 안에 들어오는 마지막 온전한 문장까지만 남긴다.
  * 어느 쪽도 문장을 중간에서 자르지 않는다.
  */
-export function seoDescription(description, raw, locale) {
+export function seoDescription(description, raw, locale, takeaway = '') {
   const budget = BUDGET[locale] ?? BUDGET.en
+  const minIdeal = MIN_IDEAL[locale] ?? MIN_IDEAL.en
   const desc = (description ?? '').trim()
 
   if (desc.length > budget) {
@@ -74,17 +77,86 @@ export function seoDescription(description, raw, locale) {
   }
 
   let out = desc
-  const norm = (s) => s.replace(/\s+/g, '')
+  const norm = (s) => s.replace(/\s+/g, '').toLowerCase()
   // 일본어·중국어는 문장 사이를 붙여 쓴다. 한국어는 마침표 뒤에 공백을 둔다.
   const gap = locale === 'ja' || locale === 'zh' ? '' : ' '
-  for (const s of sentences(cleanBody(raw))) {
-    // 본문 첫 문장이 description과 사실상 같은 경우가 있다 — 중복 노출 방지
-    if (norm(out).includes(norm(s)) || norm(s).includes(norm(out))) continue
+  const pool = [
+    ...(takeaway ? sentences(takeaway.trim()) : []),
+    ...sentences(cleanBody(raw)).slice(0, 12),
+  ]
+
+  for (const s of pool) {
+    if (out.length >= minIdeal) break
+    // 본문 문장이 이미 포함된 내용과 중복이면 건너뛴다
+    if (norm(out) && (norm(out).includes(norm(s)) || norm(s).includes(norm(out)))) continue
     const next = out ? `${out}${gap}${s}` : s
-    if (next.length > budget) break
-    // 두세 글자 붙이자고 문장을 늘리지는 않는다
+    // 첫 후보가 길어도 즉시 break하지 않고 다음 알맞은 문장을 찾는다
+    if (next.length > budget) continue
     if (next.length - out.length < 10) continue
     out = next
   }
   return out
+}
+
+/**
+ * MDX 본문에 실행 가능한 Python 코드 블록이 포함되어 있는지 판별한다.
+ */
+export function hasExecutablePython(raw) {
+  return /^```python\b/m.test(raw ?? '')
+}
+
+/**
+ * MDX 본문에 인용된 학술 DOI URL(https://doi.org/10....)을 중복 없이 추출한다.
+ */
+export function extractDoiCitations(raw) {
+  if (!raw) return []
+  const matches = raw.match(/https:\/\/doi\.org\/10\.\d{4,9}\/[^\s)\]"'<>]+/gi) ?? []
+  const cleaned = matches.map((u) => u.replace(/[.,;:]+$/, ''))
+  return Array.from(new Set(cleaned))
+}
+
+/**
+ * AEO용 질문-답변 쌍 자동 추출.
+ * 본문 내 실제 화면에 렌더링되는 질문형 섹션 헤딩(`## ...?` / `### ...?`)과
+ * 그 바로 아래 첫 산문 답변(1~3문장, 25~320자)만 추출한다.
+ * Google FAQ 가이드라인("화면에 실제로 보이는 Q&A와 일치해야 함")을 준수한다.
+ */
+export function extractQaPairs(raw) {
+  if (!raw) return []
+  const body = raw.replace(/^---\n[\s\S]*?\n---\n/, '')
+  const lines = body.split(/\r?\n/)
+  const pairs = []
+
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^#{2,3}\s+(.+[?？])\s*$/)
+    if (!m) continue
+    const question = m[1]
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\$[^$\n]+\$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (question.length < 8 || question.length > 160) continue
+
+    // 다음 헤딩 전까지의 블록 수집
+    const blockLines = []
+    for (let j = i + 1; j < lines.length; j++) {
+      if (/^#{1,6}\s+/.test(lines[j])) break
+      blockLines.push(lines[j])
+    }
+    const prose = cleanBody(blockLines.join('\n'))
+    const sents = sentences(prose)
+    if (sents.length === 0) continue
+
+    let answer = ''
+    for (const s of sents.slice(0, 3)) {
+      const next = answer ? `${answer} ${s}` : s
+      if (next.length > 320) break
+      answer = next
+    }
+    if (answer.length >= 25) {
+      pairs.push({ question, answer })
+    }
+  }
+  return pairs
 }

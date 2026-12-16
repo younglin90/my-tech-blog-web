@@ -1,7 +1,7 @@
 import { allPosts } from 'contentlayer/generated'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import vizManifest from '@/lib/viz-manifest.json'
 import { SITE_URL } from '@/lib/site'
 import { jsonLdHtml, slash, WEBSITE_ID } from '@/lib/jsonld'
@@ -33,6 +33,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       description,
       url,
       siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       type: 'website',
     },
     twitter: {
@@ -84,7 +86,7 @@ export default async function VizGallery({ params }: Props) {
     url: `${SITE_URL}/${loc}/viz/`,
     name: t(loc, 'viz.title'),
     description: t(loc, 'viz.subtitle'),
-    inLanguage: loc,
+    inLanguage: HREFLANG[loc],
     isPartOf: { '@id': WEBSITE_ID },
     mainEntity: {
       '@type': 'ItemList',
@@ -98,9 +100,19 @@ export default async function VizGallery({ params }: Props) {
     },
   }
 
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
+      { '@type': 'ListItem', position: 2, name: t(loc, 'viz.title'), item: `${SITE_URL}/${loc}/viz/` },
+    ],
+  }
+
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(listJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
       <VizGalleryClient locale={loc} items={items} topics={topics} />
     </>
   )

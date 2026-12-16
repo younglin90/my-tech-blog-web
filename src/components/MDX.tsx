@@ -151,7 +151,7 @@ function extractText(node: React.ReactNode): string {
 function slugify(children: React.ReactNode): string {
   return extractText(children)
     .toLowerCase()
-    .replace(/[^\w\uAC00-\uD7A3\s-]/g, '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
     .trim()
     .replace(/\s+/g, '-')
 }

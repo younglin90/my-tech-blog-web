@@ -102,12 +102,18 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <link rel="alternate" type="application/rss+xml" hrefLang="ko" title="영린's CFD Blog RSS" href="/feed.xml" />
-        <link rel="alternate" type="application/feed+json" hrefLang="ko" title="영린's CFD Blog JSON Feed" href="/feed.json" />
+        <link rel="alternate" type="application/rss+xml" hrefLang="ko" title="영린's CFD Blog RSS (KO)" href="/feed.xml" />
+        <link rel="alternate" type="application/feed+json" hrefLang="ko" title="영린's CFD Blog JSON Feed (KO)" href="/feed.json" />
         <link rel="alternate" type="application/rss+xml" hrefLang="en" title="Younglin's CFD Blog RSS (EN)" href="/feed-en.xml" />
+        <link rel="alternate" type="application/feed+json" hrefLang="en" title="Younglin's CFD Blog JSON Feed (EN)" href="/feed-en.json" />
         <link rel="alternate" type="application/rss+xml" hrefLang="ja" title="Younglin's CFD Blog RSS (JA)" href="/feed-ja.xml" />
+        <link rel="alternate" type="application/feed+json" hrefLang="ja" title="Younglin's CFD Blog JSON Feed (JA)" href="/feed-ja.json" />
         <link rel="alternate" type="application/rss+xml" hrefLang="zh" title="Younglin's CFD Blog RSS (ZH)" href="/feed-zh.xml" />
+        <link rel="alternate" type="application/feed+json" hrefLang="zh" title="Younglin's CFD Blog JSON Feed (ZH)" href="/feed-zh.json" />
         <link rel="alternate" type="application/rss+xml" hrefLang="es" title="Younglin's CFD Blog RSS (ES)" href="/feed-es.xml" />
+        <link rel="alternate" type="application/feed+json" hrefLang="es" title="Younglin's CFD Blog JSON Feed (ES)" href="/feed-es.json" />
+        <link rel="alternate" type="text/plain" title="LLMs.txt — AI & RAG Corpus Index" href="/llms.txt" />
+        <link rel="search" type="application/opensearchdescription+xml" title="Younglin's CFD Blog" href="/opensearch.xml" />
       </head>
       <body
         className={`${fraunces.variable} ${geist.variable} ${jetbrainsMono.variable} min-h-screen antialiased`}

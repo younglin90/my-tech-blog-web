@@ -94,9 +94,14 @@ const HEADINGS: Record<Locale, { read: string; limit: string }> = {
   es: { read: 'Cómo leer el resultado', limit: 'Límites de esta estimación' },
 }
 
-export function ToolGuide({ meta, locale }: { meta: CalculatorMeta; locale: Locale }) {
-  const guide = GUIDE[meta.category][locale] ?? GUIDE[meta.category].en
+export function getToolGuideCopy(category: CalculatorCategory, locale: Locale) {
+  const guide = GUIDE[category][locale] ?? GUIDE[category].en
   const headings = HEADINGS[locale] ?? HEADINGS.en
+  return { guide, headings }
+}
+
+export function ToolGuide({ meta, locale }: { meta: CalculatorMeta; locale: Locale }) {
+  const { guide, headings } = getToolGuideCopy(meta.category, locale)
   return (
     <section className="mt-8 grid gap-4 sm:grid-cols-2" aria-label={headings.read}>
       <div className="rounded-xl p-4" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>

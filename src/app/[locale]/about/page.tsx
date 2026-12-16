@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import curation from '@/components/featured-cfd.json'
-import { LOCALES, isLocale, t, SITE_NAMES, hreflangAlternates, type Locale } from '@/lib/i18n'
+import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
 import { jsonLdHtml, slash, PERSON_ID, WEBSITE_ID } from '@/lib/jsonld'
 
@@ -34,6 +34,8 @@ export async function generateMetadata({ params }: AboutProps): Promise<Metadata
       description,
       url,
       siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       type: 'website',
     },
     twitter: {
@@ -56,9 +58,20 @@ export default async function AboutPage({ params }: AboutProps) {
     '@type': 'ProfilePage',
     '@id': `${SITE_URL}/${loc}/about/#webpage`,
     url: `${SITE_URL}/${loc}/about/`,
-    inLanguage: loc,
+    name: t(loc, 'about.title'),
+    description: t(loc, 'about.intro'),
+    inLanguage: HREFLANG[loc],
     isPartOf: { '@id': WEBSITE_ID },
     mainEntity: { '@id': PERSON_ID },
+  }
+
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
+      { '@type': 'ListItem', position: 2, name: t(loc, 'about.title'), item: `${SITE_URL}/${loc}/about/` },
+    ],
   }
 
   // Prefer the current language for reader-visible recent articles.
@@ -69,6 +82,7 @@ export default async function AboutPage({ params }: AboutProps) {
   return (
     <div className="max-w-none">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(profileJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
       <h1
         className="display mb-4"
         style={{ fontSize: 36, fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text)' }}

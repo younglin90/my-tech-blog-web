@@ -1,8 +1,10 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
-import { LOCALES, isLocale, hreflangAlternates } from '@/lib/i18n'
+import { LOCALES, isLocale, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
+import { ogFallbackImages } from '@/lib/og'
+import { jsonLdHtml, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
 import copy from './copy.json'
 import results from './results.json'
 
@@ -18,24 +20,97 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale } = await params
   if (!isLocale(locale)) return {}
-  const c = copy[locale]
-  const url = `${SITE_URL}/${locale}/verification/`
+  const loc = locale as Locale
+  const c = copy[loc]
+  const url = `${SITE_URL}/${loc}/verification/`
   return {
-    title: c.title, description: c.summary,
+    title: c.title,
+    description: c.summary,
     alternates: { canonical: url, languages: hreflangAlternates('/verification') },
-    openGraph: { title: c.title, description: c.summary, url, type: 'website' },
+    openGraph: {
+      title: c.title,
+      description: c.summary,
+      url,
+      siteName: SITE_NAMES[loc],
+      locale: OG_LOCALE[loc],
+      alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
+      type: 'website',
+      images: ogFallbackImages(SITE_URL, loc),
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: c.title,
+      description: c.summary,
+    },
   }
 }
 export default async function VerificationPage({ params }: Props) {
   const { locale } = await params
   if (!isLocale(locale)) notFound()
-  const c = copy[locale]
+  const loc = locale as Locale
+  const c = copy[loc]
+  const pageUrl = `${SITE_URL}/${loc}/verification/`
   const cases = [
     { id: 'second_derivative_rms', title: c.derivative, body: c.derivativeBody },
     { id: 'trapezoid_absolute', title: c.integration, body: c.integrationBody },
   ]
+
+  const datasetJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Dataset',
+    '@id': `${pageUrl}#dataset`,
+    name: c.title,
+    description: c.summary,
+    url: pageUrl,
+    inLanguage: HREFLANG[loc],
+    isAccessibleForFree: true,
+    license: 'https://creativecommons.org/licenses/by/4.0/',
+    creator: { '@id': PERSON_ID },
+    publisher: { '@id': ORG_ID },
+    isPartOf: { '@id': WEBSITE_ID },
+    dateModified: '2026-12-10',
+    keywords: [
+      'CFD verification',
+      'grid convergence',
+      'order of accuracy',
+      'finite difference method',
+      'trapezoidal integration',
+    ],
+    variableMeasured: [
+      'intervals',
+      'grid spacing (h)',
+      'absolute_error',
+      'observed_order',
+    ],
+    distribution: [
+      {
+        '@type': 'DataDownload',
+        name: c.csv,
+        encodingFormat: 'text/csv',
+        contentUrl: `${SITE_URL}/verification/convergence_results.csv`,
+      },
+      {
+        '@type': 'DataDownload',
+        name: c.script,
+        encodingFormat: 'text/x-python',
+        contentUrl: `${SITE_URL}/verification/convergence_lab.py`,
+      },
+    ],
+  }
+
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: SITE_NAMES[loc], item: `${SITE_URL}/${loc}/` },
+      { '@type': 'ListItem', position: 2, name: c.title, item: pageUrl },
+    ],
+  }
+
   return (
     <article className="space-y-8 leading-relaxed" style={{ color: 'var(--text)' }}>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(datasetJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdHtml(breadcrumbJsonLd) }} />
       <header>
         <h1 className="display text-3xl font-bold">{c.title}</h1>
         <p className="mt-3 text-base" style={{ color: 'var(--text-muted)' }}>{c.summary}</p>
