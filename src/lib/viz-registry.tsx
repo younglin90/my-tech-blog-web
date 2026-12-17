@@ -31,6 +31,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "AcousticStrideMachTrack": lazyViz(() => import("@/components/post-viz/2026-08-29-block-preconditioner-acoustic-cfl-loop-gain/AcousticStrideMachTrack").then((m) => ({ default: m.AcousticStrideMachTrack }))),
   "AdvectionSchemeRace1D": lazyViz(() => import("@/components/post-viz/2026-05-08-advection-ftcs-upwind-cfl/AdvectionSchemeRace1D").then((m) => ({ default: m.AdvectionSchemeRace1D }))),
   "AleSweptVolumeLab": lazyViz(() => import("@/components/post-viz/2026-11-27-ale-geometric-conservation-law/AleSweptVolumeLab").then((m) => ({ default: m.AleSweptVolumeLab }))),
+  "AliasedSweepMemoryLab": lazyViz(() => import("@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasedSweepMemoryLab").then((m) => ({ default: m.AliasedSweepMemoryLab }))),
+  "AliasJacobiPoissonRace": lazyViz(() => import("@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasJacobiPoissonRace").then((m) => ({ default: m.AliasJacobiPoissonRace }))),
   "AmdahlHotspotRaceLab": lazyViz(() => import("@/components/post-viz/2026-11-11-python-hotspot-amdahl-poisson-share/AmdahlHotspotRaceLab").then((m) => ({ default: m.AmdahlHotspotRaceLab }))),
   "AMRQuadtreeRefinement": lazyViz(() => import("@/components/post-viz/2026-04-27-amr-quadtree-cell-refinement/AMRQuadtreeRefinement").then((m) => ({ default: m.AMRQuadtreeRefinement }))),
   "AnisotropicSmootherArena": lazyViz(() => import("@/components/post-viz/2026-07-31-linelet-preconditioner-stretched-grid/AnisotropicSmootherArena").then((m) => ({ default: m.AnisotropicSmootherArena }))),

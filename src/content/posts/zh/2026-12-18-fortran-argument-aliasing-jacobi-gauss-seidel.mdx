@@ -1,0 +1,182 @@
+---
+title: "call sweep(u, u) 把 Jacobi 变成 Gauss–Seidel：Fortran 引用传递与减半的迭代次数"
+date: 2026-12-18
+description: "在 Fortran 中把同一数组同时作为输入和输出传入，Jacobi 循环会悄悄变成 Gauss–Seidel。一维泊松问题实测迭代次数恰好减半。"
+tags: ["Fortran", "Iterative-Solver", "Poisson", "Numerical-Analysis"]
+locale: zh
+slug: 2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel
+takeaway: "把同一个数组同时作为输入参数和输出参数传入，DO 循环形式的 Jacobi 就会悄悄变成 Gauss–Seidel：答案相同，迭代次数减半。这种调用违反标准，结果可能随编译器而变。"
+draft: false
+---
+import { AliasedSweepMemoryLab } from '@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasedSweepMemoryLab'
+import { AliasJacobiPoissonRace } from '@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasJacobiPoissonRace'
+
+## 收敛得太快的 Jacobi
+
+我曾经重构过一个 Jacobi 迭代子程序。为了去掉临时数组，把 `call sweep(u_old, u, f)` 改成了 `call sweep(u, u, f)`。答案一直到最后一位都相同。但收敛所需的迭代次数减少了一半。我以为修好了一个 bug。实际上是算法变了。
+
+本文讨论这一现象。原因在于 Fortran 的引用传递（pass-by-reference，传递内存地址而不是值）。我们在一维泊松问题上实测迭代次数，并与理论值比较。最后说明这种调用为什么违反标准。
+
+## 子程序收到的不是数组，而是地址
+
+来源笔记（Chapman《Fortran for Scientists and Engineers》第7章摘要）写得很直接。调用子程序时，传递的是指向每个实参内存位置的指针。子程序直接读写该位置。对数组而言，传递的是首元素的地址。
+
+因此，下面两个哑元（dummy argument，子程序内部使用的参数名）可能指向同一块内存。
+
+```fortran
+subroutine sweep(u_in, u_out, f, n, h)
+  integer, intent(in) :: n
+  real(8), intent(in) :: u_in(0:n+1), f(0:n+1), h
+  real(8), intent(inout) :: u_out(0:n+1)
+  integer :: i
+  do i = 1, n
+    u_out(i) = 0.5d0*(u_in(i-1) + u_in(i+1) + h*h*f(i))
+  end do
+end subroutine sweep
+```
+
+以 `call sweep(u, u, f, n, h)` 调用时，`u_in` 与 `u_out` 是同一个地址。计算第 `i` 个点时，`u_in(i-1)` 是这个循环刚刚覆盖写入的值，而不是上一次迭代的值。`intent(in)` 也拦不住。编译器只检查通过 `u_in` 的写入。通过 `u_out` 的写入看起来完全合法。
+
+下面的模拟可以直接动手操作。
+
+<AliasedSweepMemoryLab />
+
+切换 `call` 选项。在 `sweep(u, u, f)` 下，读取左邻的箭头变为粉色，左壁的值 1 在一次扫描内就传到最右端。在 `sweep(u_old, u, f)` 下，每次扫描只前进一个单元。
+
+## 两个更新式与收敛率
+
+模型问题为 $-u''=f$，$u(0)=u(1)=0$。内部网格点 $n$ 个，间距 $h=1/(n+1)$。使用独立数组时是 Jacobi 更新。
+
+$$
+u_i^{(k+1)} = \tfrac12\left(u_{i-1}^{(k)} + u_{i+1}^{(k)} + h^2 f_i\right)
+$$
+
+使用同一数组时，左邻已经是新值。这正是按定义的 Gauss–Seidel 更新。
+
+$$
+u_i^{(k+1)} = \tfrac12\left(u_{i-1}^{(k+1)} + u_{i+1}^{(k)} + h^2 f_i\right)
+$$
+
+$k$ 为迭代序号，$u_i$ 为第 $i$ 个网格点的值，$f_i$ 为源项。
+
+误差每次迭代缩小为谱半径（spectral radius，迭代矩阵特征值绝对值的最大值）$\rho$ 倍。对这个模型问题，有已知结果。
+
+$$
+\rho_J = \cos(\pi h), \qquad \rho_{GS} = \rho_J^{\,2} = \cos^2(\pi h)
+$$
+
+把残差缩小到 $\varepsilon$ 倍所需迭代次数为 $k \approx \ln\varepsilon / \ln\rho$。由于 $\ln\rho_{GS} = 2\ln\rho_J$，Gauss–Seidel 的迭代次数恰好是 Jacobi 的一半。下面用代码验证。
+
+## 数组赋值语句消除了别名
+
+Fortran 还有另一种写法：数组赋值语句。
+
+```fortran
+u(1:n) = 0.5d0*(u(0:n-1) + u(2:n+1) + h*h*f(1:n))
+```
+
+按 Fortran 规则，数组赋值会先求出整个右端，再存入左端。即使区段重叠，其结果也与逐元素循环的定义不同。所以即使用同一数组，它仍然是 Jacobi。必要时编译器会生成临时数组。NumPy 切片赋值也一样：右端先算成一个新数组。
+
+于是出现三种情况。独立数组 + 循环是 Jacobi。同一数组 + 循环是 Gauss–Seidel。同一数组 + 数组赋值又回到 Jacobi。三者表面上都是"Jacobi 扫描"。
+
+## 代码：三种调用跑同一个问题
+
+不用 Fortran 编译器，用 Python 复现。NumPy 数组传入函数时也是引用，所以会出现同样的别名问题。源项 $f=\pi^2\sin(\pi x)$，精确解 $u=\sin(\pi x)$。从零初值开始，迭代到残差 RMS 降为 $10^{-6}$ 倍。
+
+```python
+import numpy as np
+
+def sweep_loop(u_in, u_out, f, h):
+    # 与 Fortran DO 循环相同的逐元素更新: u_out(i) = (u_in(i-1)+u_in(i+1)+h^2 f(i))/2
+    n = len(u_in)
+    for i in range(1, n - 1):
+        u_out[i] = 0.5 * (u_in[i - 1] + u_in[i + 1] + h * h * f[i])
+
+def sweep_array(u_in, u_out, f, h):
+    # 与 Fortran 数组赋值相同: 先求出整个右端再赋值
+    u_out[1:-1] = 0.5 * (u_in[:-2] + u_in[2:] + h * h * f[1:-1])
+
+def resid_norm(u, f, h):
+    r = f[1:-1] - (2 * u[1:-1] - u[:-2] - u[2:]) / (h * h)
+    return np.sqrt(np.mean(r * r))
+
+def solve_alias(n, mode, tol=1e-6, max_it=200000):
+    h = 1.0 / (n + 1)
+    x = np.linspace(0.0, 1.0, n + 2)
+    f = np.pi**2 * np.sin(np.pi * x)
+    u = np.zeros(n + 2)
+    r0 = resid_norm(u, f, h)
+    for it in range(1, max_it + 1):
+        if mode == "copy-loop":      # call sweep(u_old, u, f): 独立数组
+            u_old = u.copy()
+            sweep_loop(u_old, u, f, h)
+        elif mode == "alias-loop":   # call sweep(u, u, f): 同一块内存
+            sweep_loop(u, u, f, h)
+        elif mode == "alias-array":  # 同一块内存, 但用数组赋值
+            sweep_array(u, u, f, h)
+        if resid_norm(u, f, h) < tol * r0:
+            err = np.max(np.abs(u - np.sin(np.pi * x)))
+            return it, err
+    return -1, np.nan
+
+print(f"{'n':>4} {'mode':>12} {'iters':>7} {'theory':>7} {'max err':>10}")
+for n in (16, 32, 64):
+    h = 1.0 / (n + 1)
+    rho_j = np.cos(np.pi * h)
+    th = {"copy-loop": np.log(1e-6) / np.log(rho_j),
+          "alias-loop": np.log(1e-6) / np.log(rho_j**2),
+          "alias-array": np.log(1e-6) / np.log(rho_j)}
+    for mode in ("copy-loop", "alias-loop", "alias-array"):
+        it, err = solve_alias(n, mode)
+        print(f"{n:>4} {mode:>12} {it:>7d} {th[mode]:>7.0f} {err:>10.2e}")
+```
+
+```text
+   n         mode   iters  theory    max err
+  16    copy-loop     805     804   2.84e-03
+  16   alias-loop     404     402   2.84e-03
+  16  alias-array     805     804   2.84e-03
+  32    copy-loop    3045    3044   7.54e-04
+  32   alias-loop    1524    1522   7.54e-04
+  32  alias-array    3045    3044   7.54e-04
+  64    copy-loop   11824   11824   1.94e-04
+  64   alias-loop    5913    5912   1.94e-04
+  64  alias-array   11824   11824   1.94e-04
+```
+
+在浏览器里直接运行上面的代码。
+
+<AliasJacobiPoissonRace />
+
+默认 $n=32$、tol $10^{-6}$ 时，三条曲线分别停在 3045、1524、3045。把 `n` 调到 96，或把 tol 降到 $10^{-10}$ 试试。比值始终在 2 附近，只有粉色曲线的斜率是两倍。
+
+## 读表：2 倍、相同的误差、与理论相差 1~2 次
+
+三套网格上的迭代次数比都接近 2：805/404、3045/1524、11824/5913。与理论值 $\ln\varepsilon/\ln\rho$ 也只差 1~2 次。初始误差几乎只含最慢的模态 $\sin(\pi x)$，所以渐近收敛率从一开始就显现。
+
+`max err` 一列三种方式完全相同。它不是迭代误差，而是二阶中心差分的离散误差。$n$ 加倍时约降为四分之一。也就是说，别名 bug 不会破坏答案，只改变代价。靠比对结果是发现不了的。
+
+`alias-array` 即使传入同一块内存，迭代次数也与 Jacobi 相同，因为右端先被求值。同样的重构，写成循环还是数组赋值，算法就分道扬镳。
+
+这一差异也会影响 [Jacobi 停止准则与更细网格的误差](/zh/posts/2026-10-21-jacobi-stopping-rule-finer-grid-error/)。如果停止准则是按迭代次数调好的，一个别名就会改变残留的迭代误差水平。
+
+## 那能不能故意传同一个数组？
+
+不能。迭代次数减少看似诱人，但这种调用违反 Fortran 标准。标准对与哑元关联的实体设有限制（Fortran 2018 第 15.5.2.13 节）。要点是：同一实体同时与两个哑元关联时，不得通过其中任何一个修改其值。正因为有这条限制，编译器可以假定参数互不重叠并据此优化。
+
+编译器一旦利用这个假定，结果就可能改变。例如把 `u_in` 预先载入寄存器或做向量化，就只有部分元素读到新值。这样的更新既不是 Jacobi 也不是 Gauss–Seidel。改变优化级别时迭代次数可能出现波动。本文没有实际运行 Fortran 编译器，因此不对任何特定编译器的行为作断言。
+
+用 OpenMP 并行化这个循环，问题会更严重。在线程边界上，左邻是新值还是旧值每次运行都不同。可能出现每次运行收敛迭代次数都不一样的症状。
+
+如果想要 Gauss–Seidel，最好起名并显式地写出来。另写一个只接收一个参数（`intent(inout) :: u`）的 `gs_sweep`。这样既符合标准，又能得到同样效果。如果目的是更快收敛，[多重网格 V 循环](/zh/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/) 带来的差距要大得多。因为 Jacobi 和 GS 的迭代次数都与 $n^2$ 成正比。表中 $n$ 加倍时迭代次数变为 3.8~3.9 倍就是证据。
+
+## 本实验的范围
+
+- 只测试了一维、均匀网格、Dirichlet 边界的模型问题。二维五点模板在自然排序下 $\rho_{GS}=\rho_J^2$ 同样成立，但此处没有运行。
+- Fortran 代码是说明用的片段。迭代次数来自把同一计算移植到 Python 后的运行结果。
+- 关于编译器优化和 OpenMP 的内容，是由标准条款推出的可能性，不是测量值。
+- 类似的陷阱还有 [没有 IMPLICIT NONE 时粘度系数被截断为零](/zh/posts/2026-11-20-fortran-implicit-none-viscosity-truncated-to-zero/)。两者都能顺利编译，答案也看似合理。
+
+## 迭代次数好得反常时该怀疑的那一行
+
+如果迭代次数比理论好两倍，那是信号而不是改进。先看调用处是否把同一数组传了两次。再看循环内输入和输出是否共用同一个名字。如果本意是 Gauss–Seidel，就改成单参数子程序。如果本意是 Jacobi，就恢复临时数组或改用数组赋值。无论哪种，只有算法名称与代码一致，迭代次数日志才可信。

@@ -1,0 +1,182 @@
+---
+title: "call sweep(u, u) で Jacobi が Gauss–Seidel になる：Fortran の参照渡しと反復回数の半減"
+date: 2026-12-18
+description: "Fortran で同じ配列を入力と出力に渡すと、Jacobi ループが黙って Gauss–Seidel になります。1次元ポアソンで反復回数がちょうど半分になることを実測しました。"
+tags: ["Fortran", "Iterative-Solver", "Poisson", "Numerical-Analysis"]
+locale: ja
+slug: 2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel
+takeaway: "同じ配列を入力引数と出力引数に同時に渡すと、DO ループの Jacobi は Gauss–Seidel に変わり、答えは同じまま反復回数が半分になります。この呼び出しは規格違反なので、結果はコンパイラ次第で変わり得ます。"
+draft: false
+---
+import { AliasedSweepMemoryLab } from '@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasedSweepMemoryLab'
+import { AliasJacobiPoissonRace } from '@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasJacobiPoissonRace'
+
+## 速く収束しすぎた Jacobi
+
+Jacobi 反復法のサブルーチンをリファクタリングしたことがあります。一時配列をなくすために `call sweep(u_old, u, f)` を `call sweep(u, u, f)` に書き換えました。答えは最後の桁まで一致しました。ところが収束までの反復回数が半分になりました。バグを直したのだと思いました。実際にはアルゴリズムが変わっていたのです。
+
+本記事ではこの現象を扱います。原因は Fortran の参照渡し（pass-by-reference、値ではなくメモリアドレスを渡す方式）です。1次元ポアソン問題で反復回数を実測し、理論値と比べます。最後に、この呼び出しがなぜ規格違反なのかを整理します。
+
+## サブルーチンが受け取るのは配列ではなくアドレス
+
+出典ノート（Chapman『Fortran for Scientists and Engineers』7章の要約）はこう書いています。サブルーチンを呼ぶと、各実引数のメモリ位置へのポインタが渡されます。サブルーチンはその位置を直接読み書きします。配列なら先頭要素のアドレスが渡されます。
+
+そのため、次の二つの仮引数（dummy argument、サブルーチン内で使う引数名）は同じメモリを指すことがあります。
+
+```fortran
+subroutine sweep(u_in, u_out, f, n, h)
+  integer, intent(in) :: n
+  real(8), intent(in) :: u_in(0:n+1), f(0:n+1), h
+  real(8), intent(inout) :: u_out(0:n+1)
+  integer :: i
+  do i = 1, n
+    u_out(i) = 0.5d0*(u_in(i-1) + u_in(i+1) + h*h*f(i))
+  end do
+end subroutine sweep
+```
+
+`call sweep(u, u, f, n, h)` と呼ぶと、`u_in` と `u_out` は同じアドレスになります。`i` 番目を計算するとき、`u_in(i-1)` はこのループが直前に上書きした値です。前の反復の値ではありません。`intent(in)` もこれを防げません。コンパイラが検査するのは `u_in` を通じた書き込みだけです。`u_out` を通じた書き込みは正常なコードに見えます。
+
+下のシミュレーションで実際に操作してみましょう。
+
+<AliasedSweepMemoryLab />
+
+`call` の選択を切り替えてみてください。`sweep(u, u, f)` では左隣を読む矢印がピンクになります。左壁の値 1 が1回のスイープで右端まで広がります。`sweep(u_old, u, f)` では1スイープに1セルずつしか進みません。
+
+## 二つの更新式と収束率
+
+モデル問題は $-u''=f$、$u(0)=u(1)=0$ です。内部格子点は $n$ 個、間隔は $h=1/(n+1)$ です。別々の配列で回すと Jacobi 更新になります。
+
+$$
+u_i^{(k+1)} = \tfrac12\left(u_{i-1}^{(k)} + u_{i+1}^{(k)} + h^2 f_i\right)
+$$
+
+同じ配列で回すと、左隣はすでに新しい値です。これは定義どおりの Gauss–Seidel 更新です。
+
+$$
+u_i^{(k+1)} = \tfrac12\left(u_{i-1}^{(k+1)} + u_{i+1}^{(k)} + h^2 f_i\right)
+$$
+
+$k$ は反復番号、$u_i$ は $i$ 番目の格子点の値、$f_i$ はソース項です。
+
+誤差は毎反復、スペクトル半径（spectral radius、反復行列の固有値の絶対値の最大）$\rho$ 倍に減ります。このモデル問題では次の値が知られています。
+
+$$
+\rho_J = \cos(\pi h), \qquad \rho_{GS} = \rho_J^{\,2} = \cos^2(\pi h)
+$$
+
+残差を $\varepsilon$ 倍に減らす反復回数は $k \approx \ln\varepsilon / \ln\rho$ です。$\ln\rho_{GS} = 2\ln\rho_J$ なので、Gauss–Seidel の反復回数は Jacobi のちょうど半分です。この関係をコードで確かめます。
+
+## 配列代入文は別名を消す
+
+Fortran には同じ式を書く別の方法があります。配列代入文です。
+
+```fortran
+u(1:n) = 0.5d0*(u(0:n-1) + u(2:n+1) + h*h*f(1:n))
+```
+
+Fortran の規則では、配列代入文は右辺全体を先に評価してから左辺に格納します。区間が重なっていても、その結果は要素ごとのループとは別に定義されています。したがって同じ配列でも Jacobi のままです。必要ならコンパイラが一時配列を作ります。NumPy のスライス代入も同じで、右辺がまず新しい配列として計算されます。
+
+結局、三つの場合ができます。別配列＋ループは Jacobi です。同じ配列＋ループは Gauss–Seidel です。同じ配列＋配列代入文は再び Jacobi です。三つとも見た目は「Jacobi スイープ」です。
+
+## コード：三つの呼び出しを同じ問題で回す
+
+Fortran コンパイラを使わず Python で再現します。NumPy 配列も関数には参照で渡されるので、同じ別名の問題が起きます。ソース項は $f=\pi^2\sin(\pi x)$、厳密解は $u=\sin(\pi x)$ です。初期値 0 から始め、残差の RMS が $10^{-6}$ 倍になるまで反復します。
+
+```python
+import numpy as np
+
+def sweep_loop(u_in, u_out, f, h):
+    # Fortran の DO ループと同じ要素ごとの更新: u_out(i) = (u_in(i-1)+u_in(i+1)+h^2 f(i))/2
+    n = len(u_in)
+    for i in range(1, n - 1):
+        u_out[i] = 0.5 * (u_in[i - 1] + u_in[i + 1] + h * h * f[i])
+
+def sweep_array(u_in, u_out, f, h):
+    # Fortran の配列代入文と同じ: 右辺全体を先に評価してから代入
+    u_out[1:-1] = 0.5 * (u_in[:-2] + u_in[2:] + h * h * f[1:-1])
+
+def resid_norm(u, f, h):
+    r = f[1:-1] - (2 * u[1:-1] - u[:-2] - u[2:]) / (h * h)
+    return np.sqrt(np.mean(r * r))
+
+def solve_alias(n, mode, tol=1e-6, max_it=200000):
+    h = 1.0 / (n + 1)
+    x = np.linspace(0.0, 1.0, n + 2)
+    f = np.pi**2 * np.sin(np.pi * x)
+    u = np.zeros(n + 2)
+    r0 = resid_norm(u, f, h)
+    for it in range(1, max_it + 1):
+        if mode == "copy-loop":      # call sweep(u_old, u, f): 別の配列
+            u_old = u.copy()
+            sweep_loop(u_old, u, f, h)
+        elif mode == "alias-loop":   # call sweep(u, u, f): 同じメモリ
+            sweep_loop(u, u, f, h)
+        elif mode == "alias-array":  # 同じメモリだが配列代入文
+            sweep_array(u, u, f, h)
+        if resid_norm(u, f, h) < tol * r0:
+            err = np.max(np.abs(u - np.sin(np.pi * x)))
+            return it, err
+    return -1, np.nan
+
+print(f"{'n':>4} {'mode':>12} {'iters':>7} {'theory':>7} {'max err':>10}")
+for n in (16, 32, 64):
+    h = 1.0 / (n + 1)
+    rho_j = np.cos(np.pi * h)
+    th = {"copy-loop": np.log(1e-6) / np.log(rho_j),
+          "alias-loop": np.log(1e-6) / np.log(rho_j**2),
+          "alias-array": np.log(1e-6) / np.log(rho_j)}
+    for mode in ("copy-loop", "alias-loop", "alias-array"):
+        it, err = solve_alias(n, mode)
+        print(f"{n:>4} {mode:>12} {it:>7d} {th[mode]:>7.0f} {err:>10.2e}")
+```
+
+```text
+   n         mode   iters  theory    max err
+  16    copy-loop     805     804   2.84e-03
+  16   alias-loop     404     402   2.84e-03
+  16  alias-array     805     804   2.84e-03
+  32    copy-loop    3045    3044   7.54e-04
+  32   alias-loop    1524    1522   7.54e-04
+  32  alias-array    3045    3044   7.54e-04
+  64    copy-loop   11824   11824   1.94e-04
+  64   alias-loop    5913    5912   1.94e-04
+  64  alias-array   11824   11824   1.94e-04
+```
+
+上のコードをブラウザで直接動かしてみましょう。
+
+<AliasJacobiPoissonRace />
+
+既定値 $n=32$、tol $10^{-6}$ では、三本の曲線は 3045、1524、3045 で止まります。`n` を 96 まで上げたり、tol を $10^{-10}$ まで下げたりしてみてください。比は 2 付近にとどまり、ピンクの曲線だけ傾きが2倍になります。
+
+## 表の読み方：2倍、同じ誤差、理論値との差は1〜2回
+
+反復回数の比は三つの格子すべてで 2 に近く、805/404、3045/1524、11824/5913 です。理論値 $\ln\varepsilon/\ln\rho$ とも1〜2回以内で一致します。初期誤差がほぼ最も遅いモード $\sin(\pi x)$ だけなので、漸近収束率が最初からそのまま見えます。
+
+`max err` の列は三方式でまったく同じです。この値は反復誤差ではなく、2次精度中心差分の離散化誤差です。$n$ が2倍になると約4分の1になります。つまり別名のバグは答えを壊しません。コストだけを変えます。結果の比較では見つからないということです。
+
+`alias-array` は同じメモリを渡しても Jacobi と反復回数が同じです。右辺が先に評価されるからです。同じリファクタリングでも、ループ形式か配列代入文かでアルゴリズムが分かれます。
+
+この違いは [Jacobi の停止基準と細かい格子の誤差](/ja/posts/2026-10-21-jacobi-stopping-rule-finer-grid-error/) にも影響します。反復回数で停止基準を合わせたコードなら、別名一つで残る反復誤差の水準が変わります。
+
+## では、わざと同じ配列を渡してはいけないのか
+
+いけません。反復回数が減るのは魅力的ですが、この呼び出しは Fortran 規格に違反します。規格は仮引数に結合された実体に制約を設けています（Fortran 2018 では 15.5.2.13 節）。要点はこうです。一つの実体が二つの仮引数に同時に結合されているとき、そのどちらを通じても値を変更してはいけません。この制約のおかげで、コンパイラは引数同士が重ならないと仮定して最適化できます。
+
+コンパイラがこの仮定を使うと、結果が変わる可能性があります。たとえば `u_in` の値を先にレジスタに載せたりベクトル化したりすると、一部の要素だけが新しい値を読みます。すると Jacobi でも Gauss–Seidel でもない更新になります。最適化レベルを変えると反復回数が揺れるかもしれません。本記事では Fortran コンパイラを実際には動かしていません。特定のコンパイラの挙動については主張しません。
+
+このループを OpenMP で並列化すると問題はさらに大きくなります。スレッド境界で左隣が新しい値か古い値かが実行ごとに変わります。収束までの反復回数が実行ごとに違う、という症状が出得ます。
+
+Gauss–Seidel が欲しいなら、名前を付けて明示的に書くほうがよいです。引数を一つ（`intent(inout) :: u`）だけ受け取る `gs_sweep` を別に作ります。そうすれば規格を守ったまま同じ効果が得られます。収束を速くしたいのが目的なら、[マルチグリッド V サイクル](/ja/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/) のほうがはるかに大きな差を生みます。Jacobi も GS も反復回数が $n^2$ に比例するからです。表で $n$ が2倍になると反復回数が 3.8〜3.9 倍になっているのがその証拠です。
+
+## この実験の範囲
+
+- 1次元・等間隔格子・ディリクレ境界のモデル問題だけを扱いました。2次元5点ステンシルでも自然順序なら $\rho_{GS}=\rho_J^2$ が成り立ちますが、ここでは実行していません。
+- Fortran コードは説明用の断片です。反復回数は同じ計算を Python に移して実行した結果です。
+- コンパイラ最適化と OpenMP についての記述は、規格の条項から導かれる可能性です。測定値ではありません。
+- 似た落とし穴に [IMPLICIT NONE なしで粘性係数が 0 に切り捨てられるケース](/ja/posts/2026-11-20-fortran-implicit-none-viscosity-truncated-to-zero/) があります。どちらもコンパイルは通り、答えももっともらしく見えます。
+
+## 反復回数が妙に良いときに疑う一行
+
+反復回数が理論より2倍良ければ、それは改善ではなく兆候です。まず呼び出し側で同じ配列が二度渡されていないかを見ます。次にループ内で入力と出力が同じ名前を共有していないかを見ます。意図したのが Gauss–Seidel なら、引数一つのサブルーチンに直します。意図したのが Jacobi なら、一時配列を戻すか配列代入文で書きます。どちらにせよ、アルゴリズムの名前とコードが一致して初めて反復回数のログを信頼できます。

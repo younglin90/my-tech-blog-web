@@ -1,0 +1,182 @@
+---
+title: "call sweep(u, u)가 Jacobi를 Gauss–Seidel로 바꾼다: 포트란 참조 전달과 반복수 절반"
+date: 2026-12-18
+description: "포트란 참조 전달로 같은 배열을 입력·출력에 넘기면 Jacobi가 Gauss–Seidel이 된다. 1D 포아송에서 반복수가 정확히 절반이 됨을 실측했다."
+tags: ["Fortran", "Iterative-Solver", "Poisson", "Numerical-Analysis"]
+locale: ko
+slug: 2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel
+takeaway: "같은 배열을 입력과 출력 인수로 동시에 넘기면 DO 루프 Jacobi는 조용히 Gauss–Seidel이 되고, 답은 같아도 반복수는 절반이 된다. 이 호출은 표준 위반이라 결과가 컴파일러에 따라 달라질 수 있다."
+draft: false
+---
+import { AliasedSweepMemoryLab } from '@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasedSweepMemoryLab'
+import { AliasJacobiPoissonRace } from '@/components/post-viz/2026-12-18-fortran-argument-aliasing-jacobi-gauss-seidel/AliasJacobiPoissonRace'
+
+## 너무 빨리 수렴한 Jacobi
+
+Jacobi 반복법 서브루틴을 리팩터링한 적이 있다. 임시 배열을 없애려고 `call sweep(u_old, u, f)`를 `call sweep(u, u, f)`로 바꿨다. 답은 소수점 끝자리까지 같았다. 그런데 수렴 반복수가 절반으로 줄었다. 버그를 고친 줄 알았다. 실제로는 알고리즘이 바뀐 것이었다.
+
+이 글은 그 현상을 다룬다. 포트란의 참조 전달(pass-by-reference, 값 대신 메모리 주소를 넘기는 방식)이 원인이다. 1차원 포아송 문제로 반복수를 실측하고, 이론값과 비교한다. 마지막에 이 호출이 왜 표준 위반인지 정리한다.
+
+## 서브루틴은 배열을 받지 않는다, 주소를 받는다
+
+출처 노트(Chapman, *Fortran for Scientists and Engineers* 7장 요약)는 이렇게 적는다. 서브루틴을 호출하면 각 실인수의 메모리 위치로 포인터가 전달된다. 서브루틴은 그 위치를 직접 읽고 쓴다. 배열이면 첫 원소의 주소가 넘어간다.
+
+그래서 아래 두 더미 인수(dummy argument, 서브루틴 안에서 쓰는 인수 이름)는 같은 메모리를 가리킬 수 있다.
+
+```fortran
+subroutine sweep(u_in, u_out, f, n, h)
+  integer, intent(in) :: n
+  real(8), intent(in) :: u_in(0:n+1), f(0:n+1), h
+  real(8), intent(inout) :: u_out(0:n+1)
+  integer :: i
+  do i = 1, n
+    u_out(i) = 0.5d0*(u_in(i-1) + u_in(i+1) + h*h*f(i))
+  end do
+end subroutine sweep
+```
+
+`call sweep(u, u, f, n, h)`로 부르면 `u_in`과 `u_out`이 같은 주소다. `i`번째 줄을 계산할 때 `u_in(i-1)`은 방금 이 루프가 덮어쓴 값이다. 이전 반복의 값이 아니다. `intent(in)`도 이것을 막지 못한다. 컴파일러는 `u_in`을 통한 쓰기만 검사한다. `u_out`을 통한 쓰기는 정상 코드로 본다.
+
+아래 시뮬레이션에서 직접 조작해보자.
+
+<AliasedSweepMemoryLab />
+
+`call` 선택을 두 가지로 바꿔 보자. `sweep(u, u, f)`에서는 왼쪽 이웃을 읽는 화살표가 분홍색이 된다. 왼쪽 벽의 값 1이 한 번의 스윕만에 오른쪽 끝까지 번진다. `sweep(u_old, u, f)`에서는 한 스윕에 한 칸씩만 전진한다.
+
+## 두 갱신식과 수렴률
+
+모델 문제는 $-u''=f$, $u(0)=u(1)=0$이다. 내부 격자점 $n$개, 간격 $h=1/(n+1)$이다. 따로 둔 배열로 돌리면 Jacobi 갱신이다.
+
+$$
+u_i^{(k+1)} = \tfrac12\left(u_{i-1}^{(k)} + u_{i+1}^{(k)} + h^2 f_i\right)
+$$
+
+같은 배열로 돌리면 왼쪽 이웃이 이미 새 값이다. 이것이 정의 그대로의 Gauss–Seidel 갱신이다.
+
+$$
+u_i^{(k+1)} = \tfrac12\left(u_{i-1}^{(k+1)} + u_{i+1}^{(k)} + h^2 f_i\right)
+$$
+
+$k$는 반복 번호, $u_i$는 $i$번째 격자점의 값, $f_i$는 소스항이다.
+
+오차는 매 반복 스펙트럼 반경(spectral radius, 반복 행렬 고윳값의 최대 절댓값) $\rho$배로 줄어든다. 이 모델 문제에서는 다음이 알려져 있다.
+
+$$
+\rho_J = \cos(\pi h), \qquad \rho_{GS} = \rho_J^{\,2} = \cos^2(\pi h)
+$$
+
+잔차를 $\varepsilon$배로 줄이는 반복수는 $k \approx \ln\varepsilon / \ln\rho$이다. $\ln\rho_{GS} = 2\ln\rho_J$이므로 Gauss–Seidel 반복수는 Jacobi의 정확히 절반이다. 이 관계를 코드로 확인한다.
+
+## 배열 대입문은 별칭을 지운다
+
+포트란에는 같은 식을 쓰는 다른 방법이 있다. 배열 대입문이다.
+
+```fortran
+u(1:n) = 0.5d0*(u(0:n-1) + u(2:n+1) + h*h*f(1:n))
+```
+
+포트란 규칙상 배열 대입문은 우변 전체를 먼저 평가한 뒤 좌변에 넣는다. 그 결과는 겹치는 구간이 있어도 원소별 루프와 다르게 정의된다. 따라서 같은 배열을 써도 Jacobi다. 필요하면 컴파일러가 임시 배열을 만든다. NumPy 슬라이스 대입도 같은 방식이다. 우변이 새 배열로 먼저 계산된다.
+
+결국 세 경우가 생긴다. 별도 배열 + 루프는 Jacobi다. 같은 배열 + 루프는 Gauss–Seidel이다. 같은 배열 + 배열 대입문은 다시 Jacobi다. 세 코드 모두 겉모양은 "Jacobi 스윕"이다.
+
+## 코드: 세 가지 호출을 같은 문제에 돌린다
+
+포트란 컴파일러 없이 Python으로 재현한다. NumPy 배열도 함수에 참조로 넘어가므로 같은 별칭 문제가 생긴다. 소스항은 $f=\pi^2\sin(\pi x)$, 정확해는 $u=\sin(\pi x)$다. 초기값 0에서 시작해 잔차 RMS가 $10^{-6}$배로 줄 때까지 반복한다.
+
+```python
+import numpy as np
+
+def sweep_loop(u_in, u_out, f, h):
+    # 포트란 DO 루프와 같은 원소별 갱신: u_out(i) = (u_in(i-1)+u_in(i+1)+h^2 f(i))/2
+    n = len(u_in)
+    for i in range(1, n - 1):
+        u_out[i] = 0.5 * (u_in[i - 1] + u_in[i + 1] + h * h * f[i])
+
+def sweep_array(u_in, u_out, f, h):
+    # 포트란 배열 대입문과 같다: 우변 전체를 먼저 평가한 뒤 대입
+    u_out[1:-1] = 0.5 * (u_in[:-2] + u_in[2:] + h * h * f[1:-1])
+
+def resid_norm(u, f, h):
+    r = f[1:-1] - (2 * u[1:-1] - u[:-2] - u[2:]) / (h * h)
+    return np.sqrt(np.mean(r * r))
+
+def solve_alias(n, mode, tol=1e-6, max_it=200000):
+    h = 1.0 / (n + 1)
+    x = np.linspace(0.0, 1.0, n + 2)
+    f = np.pi**2 * np.sin(np.pi * x)
+    u = np.zeros(n + 2)
+    r0 = resid_norm(u, f, h)
+    for it in range(1, max_it + 1):
+        if mode == "copy-loop":      # call sweep(u_old, u, f): 별도 배열
+            u_old = u.copy()
+            sweep_loop(u_old, u, f, h)
+        elif mode == "alias-loop":   # call sweep(u, u, f): 같은 메모리
+            sweep_loop(u, u, f, h)
+        elif mode == "alias-array":  # 같은 메모리지만 배열 대입문
+            sweep_array(u, u, f, h)
+        if resid_norm(u, f, h) < tol * r0:
+            err = np.max(np.abs(u - np.sin(np.pi * x)))
+            return it, err
+    return -1, np.nan
+
+print(f"{'n':>4} {'mode':>12} {'iters':>7} {'theory':>7} {'max err':>10}")
+for n in (16, 32, 64):
+    h = 1.0 / (n + 1)
+    rho_j = np.cos(np.pi * h)
+    th = {"copy-loop": np.log(1e-6) / np.log(rho_j),
+          "alias-loop": np.log(1e-6) / np.log(rho_j**2),
+          "alias-array": np.log(1e-6) / np.log(rho_j)}
+    for mode in ("copy-loop", "alias-loop", "alias-array"):
+        it, err = solve_alias(n, mode)
+        print(f"{n:>4} {mode:>12} {it:>7d} {th[mode]:>7.0f} {err:>10.2e}")
+```
+
+```text
+   n         mode   iters  theory    max err
+  16    copy-loop     805     804   2.84e-03
+  16   alias-loop     404     402   2.84e-03
+  16  alias-array     805     804   2.84e-03
+  32    copy-loop    3045    3044   7.54e-04
+  32   alias-loop    1524    1522   7.54e-04
+  32  alias-array    3045    3044   7.54e-04
+  64    copy-loop   11824   11824   1.94e-04
+  64   alias-loop    5913    5912   1.94e-04
+  64  alias-array   11824   11824   1.94e-04
+```
+
+위 코드를 브라우저에서 직접 돌려보자.
+
+<AliasJacobiPoissonRace />
+
+기본값 $n=32$, tol $10^{-6}$에서 세 곡선은 3045, 1524, 3045에서 멈춘다. `n`을 96까지 올리거나 tol을 $10^{-10}$으로 낮춰 보자. 비율은 계속 2 근처에 머물고, 분홍 곡선만 기울기가 두 배다.
+
+## 표 읽기: 2배, 같은 오차, 그리고 이론값과 1~2회 차이
+
+반복수 비율은 세 격자 모두 2에 가깝다. 805/404, 3045/1524, 11824/5913이다. 이론값 $\ln\varepsilon/\ln\rho$와도 1~2회 이내로 맞는다. 초기 오차가 거의 가장 느린 모드 $\sin(\pi x)$ 하나라서 점근 수렴률이 처음부터 그대로 보인다.
+
+`max err` 열은 세 방식이 완전히 같다. 이 값은 반복 오차가 아니라 2차 정확도 중앙차분의 이산화 오차다. $n$이 두 배가 되면 약 4분의 1로 준다. 즉 별칭 버그는 정답을 망가뜨리지 않는다. 비용만 바꾼다. 결과 비교로는 잡히지 않는다는 뜻이다.
+
+`alias-array`는 같은 메모리를 넘겨도 Jacobi와 반복수가 같다. 우변이 먼저 평가되기 때문이다. 같은 리팩터링이라도 루프 형태인지 배열 대입문 형태인지에 따라 알고리즘이 갈린다.
+
+이 차이는 [Jacobi 정지 기준과 세밀한 격자의 오차](/ko/posts/2026-10-21-jacobi-stopping-rule-finer-grid-error/)에도 영향을 준다. 반복수로 정지 기준을 맞춰 둔 코드라면, 별칭 하나로 남는 반복 오차 수준이 바뀐다.
+
+## 그럼 일부러 같은 배열을 넘기면 안 되나
+
+안 된다. 반복수가 줄어든 것은 좋아 보이지만 이 호출은 포트란 표준을 위반한다. 표준은 더미 인수에 결합된 실체의 제약을 둔다(Fortran 2018 기준 15.5.2.13절). 요지는 이렇다. 한 실체가 두 더미 인수에 동시에 결합되어 있으면, 그중 한쪽을 통해 값을 바꿀 수 없다. 이 제약 덕분에 컴파일러는 인수끼리 겹치지 않는다고 가정하고 최적화할 수 있다.
+
+컴파일러가 이 가정을 쓰면 결과가 달라질 수 있다. 예를 들어 `u_in`의 값을 레지스터에 미리 올리거나 벡터화하면, 일부 원소만 새 값을 읽는다. 그러면 Jacobi도 Gauss–Seidel도 아닌 갱신이 된다. 최적화 수준을 바꿀 때 반복수가 흔들릴 수 있다. 이 글에서는 포트란 컴파일러를 실제로 돌리지 않았다. 따라서 특정 컴파일러가 어떻게 동작하는지는 주장하지 않는다.
+
+OpenMP로 이 루프를 병렬화하면 문제는 더 커진다. 스레드 경계에서 왼쪽 이웃이 새 값인지 옛 값인지가 실행마다 달라진다. 수렴 반복수가 실행마다 달라지는 증상이 나타날 수 있다.
+
+Gauss–Seidel을 원한다면 이름을 붙여서 명시적으로 쓰는 편이 낫다. 인수 하나(`intent(inout) :: u`)만 받는 `gs_sweep`을 따로 만든다. 그러면 표준을 지키면서 같은 효과를 얻는다. 더 빠른 수렴이 목적이면 [멀티그리드 V-사이클](/ko/posts/2026-05-06-multigrid-v-cycle-poisson-acceleration/)이 훨씬 큰 차이를 만든다. Jacobi·GS 모두 반복수가 $n^2$에 비례하기 때문이다. 표에서 $n$이 두 배일 때 반복수가 3.8~3.9배인 것이 그 증거다.
+
+## 이 실험의 범위
+
+- 1차원, 균일 격자, 디리클레 경계의 모델 문제만 다뤘다. 2차원 5점 스텐실에서도 $\rho_{GS}=\rho_J^2$ 관계는 자연 순서에서 성립하지만 여기서 실행하지는 않았다.
+- 포트란 코드는 설명용 조각이다. 반복수는 같은 계산을 Python으로 옮겨 실행한 결과다.
+- 컴파일러 최적화와 OpenMP에 관한 내용은 표준 조항에서 나오는 가능성이다. 측정값이 아니다.
+- 비슷한 함정으로 [IMPLICIT NONE 없이 점성계수가 0으로 잘리는 경우](/ko/posts/2026-11-20-fortran-implicit-none-viscosity-truncated-to-zero/)가 있다. 둘 다 컴파일은 통과하고 답도 그럴듯하다.
+
+## 반복수가 이상하게 좋을 때 의심할 한 줄
+
+반복수가 이론보다 두 배 좋으면 개선이 아니라 신호다. 호출부에서 같은 배열이 두 번 넘어가는지 먼저 본다. 루프 안에서 입력과 출력이 같은 이름을 공유하는지도 본다. 의도한 Gauss–Seidel이면 인수 하나짜리 서브루틴으로 고친다. 의도한 Jacobi면 임시 배열을 되살리거나 배열 대입문으로 쓴다. 어느 쪽이든 알고리즘 이름과 코드가 일치해야 반복수 로그를 믿을 수 있다.
