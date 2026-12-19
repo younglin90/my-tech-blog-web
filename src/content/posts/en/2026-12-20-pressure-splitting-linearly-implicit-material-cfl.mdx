@@ -1,0 +1,236 @@
+---
+title: "Survives Acoustic CFL 30, Fails at Material CFL 0.4: A First-Order Reproduction of the Avgerinos et al. Pressure-Splitting Scheme"
+date: 2026-12-20
+description: "We reproduce the first-order pressure-splitting scheme of Avgerinos, Bernard, Iollo and Russo on a low-Mach entropy blob and measure its dissipation and the material CFL limit."
+tags: ["All-Mach", "Semi-Implicit", "Low-Mach", "Compressible", "Paper-Review"]
+locale: en
+slug: 2026-12-20-pressure-splitting-linearly-implicit-material-cfl
+takeaway: "Making pressure implicit removes the acoustic CFL limit, but the first-order scheme with m* in the energy flux, exactly as in Eq. (11), turns anti-diffusive between material CFL 0.3 and 0.4."
+draft: false
+---
+import { PressureSplitWaveSpeedLab } from '@/components/post-viz/2026-12-20-pressure-splitting-linearly-implicit-material-cfl/PressureSplitWaveSpeedLab'
+import { PressureSplitBlobRace } from '@/components/post-viz/2026-12-20-pressure-splitting-linearly-implicit-material-cfl/PressureSplitBlobRace'
+
+## Acoustic CFL 30 passes, material CFL 0.5 fails
+
+I ran a Mach 0.01 flow with a pressure-splitting scheme. At an acoustic CFL (Courant number based on the sound speed) of 30, the solution looked fine. Then I raised the material CFL (Courant number based on the flow speed) to 0.5. A density blob doubled in height within one lap and blew up on the second. A scheme that removes the acoustic limit still carries a limit on the material side. That limit turned out to be far below the usual value of 1.
+
+This post covers "Linearly implicit all Mach number shock capturing schemes for the Euler equations" by Avgerinos, Bernard, Iollo and Russo ([HAL hal-02419411](https://inria.hal.science/hal-02419411v1), version of June 29, 2018). I coded the first-order pressure-splitting equations (9)–(11) as written. Then I measured three things on one low-Mach entropy wave: how many steps are saved against an explicit scheme, how much less the blob spreads, and how far the material CFL can go. The last item is my own experiment; the paper does not report it.
+
+## The two kinds of terms the paper separates
+
+The compressible Euler equations mix two speeds. Material waves carried by the fluid move at $u$. Sound waves move at $u \pm a$, where $a$ is the sound speed. When the Mach number $M = |u|/a$ is small, the two speeds differ by a factor of $1/M$. An explicit scheme must shrink $\Delta t$ to follow the fast sound waves, even when the slow material wave is what you actually care about.
+
+The paper's fix is simple. Only the pressure terms that generate sound are treated implicitly. The convective terms for material waves stay explicit and use upwind or local Lax–Friedrichs (LLF, a neighbor average plus dissipation proportional to the maximum wave speed) fluxes. The implicit pressure terms use central differences. The LLF dissipation coefficient $\alpha$ changes too. An explicit scheme uses $\alpha = |u| + a$; the paper's Eq. (6) uses $\alpha = \max(|u_j|, |u_{j+1}|)$, the material speed only.
+
+Compare the time steps of the two schemes in the simulation below.
+
+<PressureSplitWaveSpeedLab />
+
+Drag Mach down to 0.01 and switch schemes with the scheme button. With P-split, the sound wave jumps dozens of cells per step while the blob moves only 0.3 cells. The lower bars show the numerical diffusion the slow blob feels. At low Mach the two schemes differ by $(1+M)/M$, which is 101 times.
+
+## Folding everything into one tridiagonal energy system
+
+The paper's first-order pressure-splitting (P-split) time discretization is Eq. (9).
+
+$$
+\begin{aligned}
+\rho^{n+1} &= \rho^n - \Delta t\, \hat D_x(m^n), \\
+m^{n+1} &= m^n - \Delta t\, \hat D_x(m^n u^n) - \Delta t\, D_x(p^{n+1}), \\
+E^{n+1} &= E^n - \Delta t\, D_x(h^n m^{n+1}).
+\end{aligned}
+$$
+
+$\rho$ is density, $m=\rho u$ momentum, $E$ total energy, and $h=(E+p)/\rho$ total enthalpy. $\hat D_x$ is a difference of upwind/LLF fluxes; $D_x$ is a central difference.
+
+Density comes out explicitly. Pressure is replaced through the equation of state $p^{n+1} = (\gamma-1)(E^{n+1} - m^n u^n/2)$. The momentum equation then keeps only an explicit convective term with the factor $\frac{3-\gamma}{2}$. Substituting this momentum into the energy equation gives Eq. (11).
+
+$$
+E^{n+1} = E^* + (\gamma-1)\Delta t^2\, D_x\!\left(h^n D_x E^{n+1}\right), \qquad E^* = E^n - \Delta t\, \hat D_x(h^n m^*)
+$$
+
+$m^* = m^n - \frac{3-\gamma}{2}\Delta t\, \hat D_x(m^n u^n)$ is the momentum advanced by convection alone, before the pressure gradient.
+
+The equation for $E^{n+1}$ is a linear tridiagonal system (each cell couples only to its two neighbors). No Newton iteration is needed. Once it is solved, momentum is recovered from $m^{n+1} = m^* - (\gamma-1)\Delta t\, D_x E^{n+1}$. That is where the name "linearly implicit" comes from. A related low-Mach approach is the [eigenvalue ratio of the Weiss–Smith preconditioner](/en/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/). That post slows down sound by changing the matrix; this paper moves the sound terms to the implicit side.
+
+The detail to watch here is $h^n m^*$ inside $E^*$. $h^n$ is the value at $t^n$, while $m^*$ is already advanced by convection. One flux mixes two time levels. Whether this choice sets the material CFL limit is the question behind Table B.
+
+## The test: an entropy blob in a periodic tube
+
+The initial conditions of the paper's acoustic-wave test (Section 5.4) had garbled symbols in my copy. So I defined my own problem with the same purpose. I do not compare the results against the paper's figures or numbers.
+
+- Periodic domain $[0,1]$, 100 cells, $\gamma=1.4$, and $p_0 = 1/\gamma$ so that $a=1$ at $\rho=1$.
+- Entropy blob: $\rho = 1 + 0.2\,e^{-((x-0.5)/0.08)^2}$, uniform pressure, velocity $u=M$.
+- Acoustic pulse: a right-running pulse of amplitude $10^{-3}$ at $x=0.25$.
+
+With uniform pressure and velocity, the exact solution is the blob translating unchanged at $u=M$. After time $1/M$ it returns exactly to its starting point. The retained blob height after one lap, $(\rho_{\max}-1)/0.2$, is therefore a direct measure of numerical dissipation. The exact value is 1.
+
+## Code: explicit LLF and two P-split variants
+
+Explicit LLF runs at acoustic CFL 0.9. P-split sets its time step from the material CFL $\nu = \Delta t\,|u|/\Delta x$. `energy_uses_mstar=False` swaps $h^n m^*$ in $E^*$ for $h^n m^n$. That variant is not in the paper; it is here for comparison.
+
+```python
+import numpy as np
+
+G = 1.4  # ratio of specific heats
+
+def init_state(n, mach, amp_ac=1e-3):
+    # periodic [0,1]; c0 = 1 at rho = 1; entropy blob + right-running pulse
+    x = (np.arange(n) + 0.5) / n
+    p0 = 1.0 / G
+    rho = 1.0 + 0.2 * np.exp(-((x - 0.5) / 0.08) ** 2)
+    pa = amp_ac * np.exp(-((x - 0.25) / 0.05) ** 2)
+    c = np.sqrt(G * p0 / rho)
+    u = mach + pa / (rho * c)
+    rho = rho + pa / c ** 2
+    p = p0 + pa
+    return rho, rho * u, p / (G - 1) + 0.5 * rho * u ** 2
+
+def llf_div(q, f, a, dx):
+    # (F_{i+1/2} - F_{i-1/2}) / dx with local Lax-Friedrichs flux
+    fr = 0.5 * (f + np.roll(f, -1)) - 0.5 * a * (np.roll(q, -1) - q)
+    return (fr - np.roll(fr, 1)) / dx
+
+def step_explicit(rho, m, E, dt, dx):
+    u = m / rho
+    p = (G - 1) * (E - 0.5 * m * u)
+    s = np.abs(u) + np.sqrt(G * p / rho)          # acoustic bound |u| + a
+    a = np.maximum(s, np.roll(s, -1))
+    return (rho - dt * llf_div(rho, m, a, dx),
+            m - dt * llf_div(m, m * u + p, a, dx),
+            E - dt * llf_div(E, (E + p) * u, a, dx))
+
+def step_psplit(rho, m, E, dt, dx, energy_uses_mstar=True):
+    n = rho.size
+    u = m / rho
+    p = (G - 1) * (E - 0.5 * m * u)
+    h = (E + p) / rho
+    a = np.maximum(np.abs(u), np.roll(np.abs(u), -1))   # material speed, eq.(6)
+    rho1 = rho - dt * llf_div(rho, m, a, dx)
+    ms = m - 0.5 * (3 - G) * dt * llf_div(m, m * u, a, dx)
+    mflux = ms if energy_uses_mstar else m
+    Es = E - dt * llf_div(E, h * mflux, a, dx)
+    hf = 0.5 * (h + np.roll(h, -1))                     # h at i+1/2
+    k = (G - 1) * dt ** 2 / dx ** 2
+    i = np.arange(n)
+    A = np.zeros((n, n))
+    A[i, i] = 1 + k * (hf + np.roll(hf, 1))
+    A[i, (i + 1) % n] = -k * hf
+    A[i, (i - 1) % n] = -k * np.roll(hf, 1)
+    E1 = np.linalg.solve(A, Es)                         # eq.(11), periodic
+    m1 = ms - (G - 1) * dt * (np.roll(E1, -1) - np.roll(E1, 1)) / (2 * dx)
+    return rho1, m1, E1
+
+def run_laps(scheme, mach, cfl, laps=1, n=100, mstar=True):
+    rho, m, E = init_state(n, mach)
+    dx = 1.0 / n
+    p = (G - 1) * (E - 0.5 * m * m / rho)
+    ac0 = np.max(np.abs(p - p.mean()))
+    t_lap = 1.0 / mach                                  # blob returns to x = 0.5
+    dt = cfl * dx / (mach + 1.0) if scheme == "explicit" else cfl * dx / mach
+    nstep = int(np.ceil(t_lap / dt)); dt = t_lap / nstep
+    peaks = []
+    with np.errstate(all="ignore"):
+        for _ in range(laps):
+            for _ in range(nstep):
+                if scheme == "explicit":
+                    rho, m, E = step_explicit(rho, m, E, dt, dx)
+                else:
+                    rho, m, E = step_psplit(rho, m, E, dt, dx, mstar)
+            peaks.append((rho.max() - 1.0) / 0.2 if np.all(np.isfinite(rho)) else np.nan)
+    p = (G - 1) * (E - 0.5 * m * m / rho)
+    ac = np.max(np.abs(p - p.mean())) / ac0
+    return nstep, dt * (mach + 1.0) / dx, peaks, ac
+
+print("A) one lap, N=100")
+print(f"{'M':>5} {'scheme':>9} {'matCFL':>7} {'acCFL':>7} {'steps':>6} {'peak':>6} {'p-wave':>8}")
+for mach in (0.1, 0.01):
+    for scheme, cfl in (("explicit", 0.9), ("explicit", 2.0), ("psplit", 0.3)):
+        ns, cac, pk, ac = run_laps(scheme, mach, cfl)
+        print(f"{mach:5.2f} {scheme:>9} {cac*mach/(mach+1):7.3f} {cac:7.2f} {ns:6d} {pk[0]:6.3f} {ac:8.2e}")
+
+print("B) P-split, M=0.01, blob peak after laps 1/2/3")
+print(f"{'matCFL':>7}  {'E* with h m* (eq.11)':>22}  {'E* with h m^n':>22}")
+for cfl in (0.2, 0.3, 0.4, 0.5, 0.7, 0.9):
+    row = []
+    for ms in (True, False):
+        pk = run_laps("psplit", 0.01, cfl, laps=3, mstar=ms)[2]
+        row.append(" ".join("  blow" if not np.isfinite(v) or v > 9 else f"{v:6.3f}" for v in pk))
+    print(f"{cfl:7.2f}  {row[0]:>22}  {row[1]:>22}")
+```
+
+```text
+A) one lap, N=100
+    M    scheme  matCFL   acCFL  steps   peak   p-wave
+ 0.10  explicit   0.082    0.90   1223  0.174 2.30e-01
+ 0.10  explicit   0.182    2.00    550    nan      nan
+ 0.10    psplit   0.299    3.29    334  0.853 8.88e-03
+ 0.01  explicit   0.009    0.90  11223  0.142 2.18e-02
+ 0.01  explicit   0.020    2.00   5050    nan      nan
+ 0.01    psplit   0.299   30.24    334  0.857 9.04e-05
+B) P-split, M=0.01, blob peak after laps 1/2/3
+ matCFL    E* with h m* (eq.11)           E* with h m^n
+   0.20     0.666  0.535  0.459     0.554  0.427  0.359
+   0.30     0.857  0.765  0.700     0.596  0.465  0.395
+   0.40     1.272  1.556  1.937     0.649  0.518  0.444
+   0.50     2.176   blow   blow     0.720  0.593  0.516
+   0.70      blow   blow   blow     0.974  0.947  0.927
+   0.90      blow   blow   blow     2.223   blow   blow
+```
+
+Run the code above directly in your browser. The same three schemes advance through the same time side by side.
+
+<PressureSplitBlobRace />
+
+At the defaults (M = 0.01, ν = 0.30), check that the first-lap readouts match 0.142, 0.857 and 0.596 from Tables A and B. Then raise ν to 0.40: the pink line crosses 1 and keeps climbing, and at 0.50 it shows blow-up on the second lap. The yellow line only collapses at 0.90.
+
+## Reading Table A: 11223 vs 334, 0.142 vs 0.857
+
+At M = 0.01, explicit LLF needs 11223 steps per lap. P-split finishes in 334, about 34 times fewer. Raising the explicit acoustic CFL to 2.0 diverges (nan) at both Mach numbers. The acoustic CFL limit is real.
+
+The blob height matters more than the step count. Explicit LLF kept only 0.142. That equals the height you get by spreading the blob's mass evenly over the whole domain: $0.08\sqrt{\pi} \approx 0.142$. In one lap the blob is effectively gone. The reason is the sound speed inside $\alpha$: the slow blob receives 100 times more numerical diffusion.
+
+P-split's 0.857 points the same way as the paper's abstract: no excessive numerical dissipation at low Mach. The acoustic pulse kept $9.04\times10^{-5}$ of its amplitude. At acoustic CFL 30 the first-order scheme almost erases sound. This agrees qualitatively with Section 5.4.2, which states that at CFL 200 the first-order schemes filter acoustic waves out completely.
+
+## Reading Table B: 0.857 is anti-diffusion, not accuracy
+
+Do not read 0.857 as good accuracy. First set a baseline. A first-order upwind scheme at uniform speed $u$ has, in its modified equation (the continuous equation the discrete scheme actually solves), the diffusion coefficient $D = \frac{u\,\Delta x}{2}(1-\nu)$. A Gaussian blob then decays as
+
+$$
+\frac{\rho_{\max}-1}{0.2} \approx \frac{\sigma}{\sqrt{\sigma^2 + 2Dt}}, \qquad \sigma = \frac{0.08}{\sqrt 2}
+$$
+
+where $\sigma$ is the Gaussian's standard deviation and $t=1/M$ the lap time.
+
+With ν = 0.3, $\Delta x = 0.01$ and $u=0.01$, we get $D = 3.5\times10^{-5}$ and $2Dt = 0.007$. The estimated height is about 0.56. This is a hand estimate, so do not trust the second decimal. The $h^n m^n$ variant's 0.596 is close to it. Eq. (11) as written, at 0.857, spread much less than upwind diffusion allows. Negative diffusion is entering from somewhere and cancelling part of it.
+
+Table B is the evidence. The Eq. (11) column at ν = 0.4 grows lap by lap: 1.272 → 1.556 → 1.937. Above the exact value of 1, this is amplification, not dissipation. ν = 0.5 diverges on the second lap. The boundary lies between ν = 0.3 and 0.4. One reading: the anti-diffusion scales with $\Delta t$ while the upwind diffusion shrinks as $(1-\nu)$, so the sign flips as ν grows. I did not derive the coefficient analytically.
+
+The $h^n m^n$ variant is no free lunch either. At ν = 0.7 it barely decays (0.974), and at 0.9 it overshoots to 2.223 on the first lap and diverges on the second. The anti-diffusion got weaker but did not vanish. One candidate cause is $\alpha=|u|$ itself: the convective correction from pressure splitting eats part of the upwind dissipation.
+
+## How far this matches the paper
+
+Here is what the paper reports versus what this post actually ran.
+
+| Item | Paper (cited) | This post (run here) |
+|---|---|---|
+| Order | first and second; second uses IMEX Runge–Kutta | first-order forward Euler only |
+| Low-Mach acoustic test | CFL 3 (material 0.44) at ε = 1/11; CFL 200 (material 0.39) at ε = 10⁻³ | M = 0.01, acoustic CFL 30.24 (material 0.30) |
+| Acoustic filtering | fully filtered at first order and high CFL | pulse retains 9.04×10⁻⁵ |
+| Material CFL limit | no explicit value, "C of order 1" | Eq. (11) as written starts amplifying between 0.3 and 0.4 |
+
+The paper shows stable results at material CFL 0.39–0.44. My first-order reproduction already amplifies at 0.4. I cannot say whether the two contradict each other. The test problems differ, and the paper's figures mostly show second-order results. The paper's pressure-wave test also lacks a large density blob like mine. My hypothesis is that the density gradient of the entropy wave magnifies the time-level mismatch between $h^n$ and $m^*$.
+
+## Limits of this reproduction
+
+- First order in time and space only. The paper's MinMod reconstruction and IMEX RK are not implemented.
+- One self-made periodic entropy-blob problem. I did not run the shock tubes (Sod, Lax) or the nozzle flows.
+- One grid of 100 cells. Grid convergence was not checked.
+- The cause of the anti-diffusion was narrowed down only by numerical experiment. No modified-equation derivation or von Neumann analysis was done.
+- The flux-splitting (F-split) family is not covered.
+
+The [smoothing factor of low-Mach preconditioning](/en/posts/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/), which looks at preconditioning through local smoothing analysis, teaches the same lesson. Removing acoustic stiffness still leaves another limit along the flow direction.
+
+## Before you set the material CFL slider to 0.4
+
+When you adopt a pressure-splitting scheme, send one blob around one lap. If the retained height comes out well above the first-order upwind estimate, suspect anti-diffusion rather than accuracy. Then raise ν in steps of 0.1 and find where the retained height crosses 1. Put the operating CFL below that point. The result of this experiment is that one line, $h^n m^*$ in the energy flux, moves that boundary from 0.3–0.4 up to 0.7–0.9.

@@ -193,6 +193,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "PreconditionedWaveFrontLab": lazyViz(() => import("@/components/post-viz/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/PreconditionedWaveFrontLab").then((m) => ({ default: m.PreconditionedWaveFrontLab }))),
   "PrecondModeDampingLab": lazyViz(() => import("@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/PrecondModeDampingLab").then((m) => ({ default: m.PrecondModeDampingLab }))),
   "PressureNonDisturbanceLab": lazyViz(() => import("@/components/post-viz/2026-09-06-abgrall-criterion-nonconservative-term/PressureNonDisturbanceLab").then((m) => ({ default: m.PressureNonDisturbanceLab }))),
+  "PressureSplitBlobRace": lazyViz(() => import("@/components/post-viz/2026-12-20-pressure-splitting-linearly-implicit-material-cfl/PressureSplitBlobRace").then((m) => ({ default: m.PressureSplitBlobRace }))),
+  "PressureSplitWaveSpeedLab": lazyViz(() => import("@/components/post-viz/2026-12-20-pressure-splitting-linearly-implicit-material-cfl/PressureSplitWaveSpeedLab").then((m) => ({ default: m.PressureSplitWaveSpeedLab }))),
   "ProjectionFluidCanvas": lazyViz(() => import("@/components/post-viz/2026-07-03-chorin-projection-fractional-step/ProjectionFluidCanvas").then((m) => ({ default: m.ProjectionFluidCanvas }))),
   "ProtheroRobinsonOrderRace": lazyViz(() => import("@/components/post-viz/2026-11-08-imex-order-reduction-stiffly-accurate/ProtheroRobinsonOrderRace").then((m) => ({ default: m.ProtheroRobinsonOrderRace }))),
   "PseudoTimeIterationRace": lazyViz(() => import("@/components/post-viz/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/PseudoTimeIterationRace").then((m) => ({ default: m.PseudoTimeIterationRace }))),

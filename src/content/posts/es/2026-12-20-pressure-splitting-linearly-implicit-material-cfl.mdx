@@ -1,0 +1,236 @@
+---
+title: "Resiste CFL acústico 30 y falla con CFL material 0.4: reproducción de primer orden del esquema de división de presión de Avgerinos et al."
+date: 2026-12-20
+description: "Se reproduce en primer orden el esquema de división de presión de Avgerinos, Bernard, Iollo y Russo sobre una mancha de entropía a bajo Mach y se mide su disipación y su límite de CFL material."
+tags: ["All-Mach", "Semi-Implicit", "Low-Mach", "Compressible", "Paper-Review"]
+locale: es
+slug: 2026-12-20-pressure-splitting-linearly-implicit-material-cfl
+takeaway: "Tratar la presión de forma implícita elimina el límite de CFL acústico, pero el esquema de primer orden con m* en el flujo de energía, tal como en la ec. (11), se vuelve antidifusivo entre CFL material 0.3 y 0.4."
+draft: false
+---
+import { PressureSplitWaveSpeedLab } from '@/components/post-viz/2026-12-20-pressure-splitting-linearly-implicit-material-cfl/PressureSplitWaveSpeedLab'
+import { PressureSplitBlobRace } from '@/components/post-viz/2026-12-20-pressure-splitting-linearly-implicit-material-cfl/PressureSplitBlobRace'
+
+## CFL acústico 30 pasa, CFL material 0.5 no
+
+Se simuló un flujo a Mach 0.01 con un esquema de división de presión. Con un CFL acústico (número de Courant basado en la velocidad del sonido) de 30, la solución se veía bien. Al subir el CFL material (número de Courant basado en la velocidad del flujo) a 0.5, una mancha de densidad duplicó su altura en una vuelta y explotó en la segunda. Un esquema que elimina el límite acústico conserva un límite del lado material. Ese límite resultó mucho menor que el valor habitual de 1.
+
+Este artículo trata "Linearly implicit all Mach number shock capturing schemes for the Euler equations", de Avgerinos, Bernard, Iollo y Russo ([HAL hal-02419411](https://inria.hal.science/hal-02419411v1), versión del 29 de junio de 2018). Las ecuaciones (9)–(11) de división de presión de primer orden se pasaron a código tal como están escritas. Luego se midieron tres cosas con una sola onda de entropía a bajo Mach: cuántos pasos se ahorran frente a un esquema explícito, cuánto menos se difunde la mancha y hasta dónde puede subir el CFL material. El último punto es un experimento propio; el artículo no lo reporta.
+
+## Los dos tipos de términos que separa el artículo
+
+Las ecuaciones de Euler compresibles mezclan dos velocidades. Las ondas materiales que transporta el fluido viajan a $u$. Las ondas sonoras viajan a $u \pm a$, donde $a$ es la velocidad del sonido. Cuando el número de Mach $M = |u|/a$ es pequeño, ambas velocidades difieren en un factor $1/M$. Un esquema explícito debe reducir $\Delta t$ para seguir al sonido rápido, aunque lo que interesa sea la onda material lenta.
+
+La solución del artículo es sencilla. Solo los términos de presión que generan sonido se tratan de forma implícita. Los términos convectivos de las ondas materiales siguen siendo explícitos y usan flujos contracorriente o de Lax–Friedrichs local (LLF, un promedio entre celdas vecinas más una disipación proporcional a la velocidad de onda máxima). Los términos implícitos de presión usan diferencias centradas. También cambia el coeficiente de disipación $\alpha$ del LLF. Un esquema explícito usa $\alpha = |u| + a$; la ec. (6) del artículo usa $\alpha = \max(|u_j|, |u_{j+1}|)$, solo la velocidad material.
+
+En la simulación de abajo se comparan directamente los pasos de tiempo de ambos esquemas.
+
+<PressureSplitWaveSpeedLab />
+
+Baja el control de Mach hasta 0.01 y alterna los esquemas con el botón scheme. Con P-split, el sonido salta decenas de celdas por paso mientras la mancha avanza solo 0.3 celdas. Las barras inferiores muestran la difusión numérica que siente la mancha lenta. A bajo Mach, la diferencia entre ambos esquemas es $(1+M)/M$, es decir, 101 veces.
+
+## Todo plegado en un sistema tridiagonal para la energía
+
+La discretización temporal de primer orden con división de presión (P-split) es la ec. (9).
+
+$$
+\begin{aligned}
+\rho^{n+1} &= \rho^n - \Delta t\, \hat D_x(m^n), \\
+m^{n+1} &= m^n - \Delta t\, \hat D_x(m^n u^n) - \Delta t\, D_x(p^{n+1}), \\
+E^{n+1} &= E^n - \Delta t\, D_x(h^n m^{n+1}).
+\end{aligned}
+$$
+
+$\rho$ es la densidad, $m=\rho u$ la cantidad de movimiento, $E$ la energía total y $h=(E+p)/\rho$ la entalpía total. $\hat D_x$ es una diferencia de flujos contracorriente/LLF; $D_x$, una diferencia centrada.
+
+La densidad sale de forma explícita. La presión se sustituye mediante la ecuación de estado $p^{n+1} = (\gamma-1)(E^{n+1} - m^n u^n/2)$. Así, en la cantidad de movimiento solo queda un término convectivo explícito con el factor $\frac{3-\gamma}{2}$. Al sustituir esa cantidad de movimiento en la ecuación de energía se obtiene la ec. (11).
+
+$$
+E^{n+1} = E^* + (\gamma-1)\Delta t^2\, D_x\!\left(h^n D_x E^{n+1}\right), \qquad E^* = E^n - \Delta t\, \hat D_x(h^n m^*)
+$$
+
+$m^* = m^n - \frac{3-\gamma}{2}\Delta t\, \hat D_x(m^n u^n)$ es la cantidad de movimiento avanzada solo por convección, sin el gradiente de presión.
+
+La ecuación para $E^{n+1}$ es un sistema tridiagonal lineal (cada celda se acopla solo con sus dos vecinas). No hace falta iteración de Newton. Una vez resuelto, la cantidad de movimiento se recupera con $m^{n+1} = m^* - (\gamma-1)\Delta t\, D_x E^{n+1}$. De ahí viene el nombre "linealmente implícito". Otro enfoque para bajo Mach es la [razón de autovalores del precondicionador de Weiss–Smith](/es/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/). Ese artículo frena el sonido cambiando la matriz; este lleva los términos acústicos al lado implícito.
+
+El detalle a vigilar aquí es $h^n m^*$ dentro de $E^*$. $h^n$ es el valor en $t^n$, mientras que $m^*$ ya avanzó por convección. Un mismo flujo mezcla dos niveles de tiempo. Si esta elección fija el límite de CFL material es la pregunta detrás de la tabla B.
+
+## El problema: una mancha de entropía en un tubo periódico
+
+Las condiciones iniciales de la prueba de ondas acústicas del artículo (sección 5.4) tenían símbolos dañados en la copia disponible. Por eso se definió un problema propio con el mismo propósito. Los resultados no se comparan con las figuras ni con las cifras del artículo.
+
+- Dominio periódico $[0,1]$, 100 celdas, $\gamma=1.4$ y $p_0 = 1/\gamma$ para que $a=1$ en $\rho=1$.
+- Mancha de entropía: $\rho = 1 + 0.2\,e^{-((x-0.5)/0.08)^2}$, presión uniforme, velocidad $u=M$.
+- Pulso acústico: pulso hacia la derecha de amplitud $10^{-3}$ en $x=0.25$.
+
+Con presión y velocidad uniformes, la solución exacta es la mancha trasladándose sin cambiar de forma a $u=M$. Tras un tiempo $1/M$ vuelve exactamente a su posición. Por eso la altura retenida tras una vuelta, $(\rho_{\max}-1)/0.2$, mide directamente la disipación numérica. El valor exacto es 1.
+
+## Código: LLF explícito y dos variantes de P-split
+
+El LLF explícito corre con CFL acústico 0.9. P-split fija su paso de tiempo con el CFL material $\nu = \Delta t\,|u|/\Delta x$. `energy_uses_mstar=False` cambia $h^n m^*$ en $E^*$ por $h^n m^n$. Esa variante no está en el artículo; sirve para comparar.
+
+```python
+import numpy as np
+
+G = 1.4  # ratio of specific heats
+
+def init_state(n, mach, amp_ac=1e-3):
+    # periodic [0,1]; c0 = 1 at rho = 1; entropy blob + right-running pulse
+    x = (np.arange(n) + 0.5) / n
+    p0 = 1.0 / G
+    rho = 1.0 + 0.2 * np.exp(-((x - 0.5) / 0.08) ** 2)
+    pa = amp_ac * np.exp(-((x - 0.25) / 0.05) ** 2)
+    c = np.sqrt(G * p0 / rho)
+    u = mach + pa / (rho * c)
+    rho = rho + pa / c ** 2
+    p = p0 + pa
+    return rho, rho * u, p / (G - 1) + 0.5 * rho * u ** 2
+
+def llf_div(q, f, a, dx):
+    # (F_{i+1/2} - F_{i-1/2}) / dx with local Lax-Friedrichs flux
+    fr = 0.5 * (f + np.roll(f, -1)) - 0.5 * a * (np.roll(q, -1) - q)
+    return (fr - np.roll(fr, 1)) / dx
+
+def step_explicit(rho, m, E, dt, dx):
+    u = m / rho
+    p = (G - 1) * (E - 0.5 * m * u)
+    s = np.abs(u) + np.sqrt(G * p / rho)          # acoustic bound |u| + a
+    a = np.maximum(s, np.roll(s, -1))
+    return (rho - dt * llf_div(rho, m, a, dx),
+            m - dt * llf_div(m, m * u + p, a, dx),
+            E - dt * llf_div(E, (E + p) * u, a, dx))
+
+def step_psplit(rho, m, E, dt, dx, energy_uses_mstar=True):
+    n = rho.size
+    u = m / rho
+    p = (G - 1) * (E - 0.5 * m * u)
+    h = (E + p) / rho
+    a = np.maximum(np.abs(u), np.roll(np.abs(u), -1))   # material speed, eq.(6)
+    rho1 = rho - dt * llf_div(rho, m, a, dx)
+    ms = m - 0.5 * (3 - G) * dt * llf_div(m, m * u, a, dx)
+    mflux = ms if energy_uses_mstar else m
+    Es = E - dt * llf_div(E, h * mflux, a, dx)
+    hf = 0.5 * (h + np.roll(h, -1))                     # h at i+1/2
+    k = (G - 1) * dt ** 2 / dx ** 2
+    i = np.arange(n)
+    A = np.zeros((n, n))
+    A[i, i] = 1 + k * (hf + np.roll(hf, 1))
+    A[i, (i + 1) % n] = -k * hf
+    A[i, (i - 1) % n] = -k * np.roll(hf, 1)
+    E1 = np.linalg.solve(A, Es)                         # eq.(11), periodic
+    m1 = ms - (G - 1) * dt * (np.roll(E1, -1) - np.roll(E1, 1)) / (2 * dx)
+    return rho1, m1, E1
+
+def run_laps(scheme, mach, cfl, laps=1, n=100, mstar=True):
+    rho, m, E = init_state(n, mach)
+    dx = 1.0 / n
+    p = (G - 1) * (E - 0.5 * m * m / rho)
+    ac0 = np.max(np.abs(p - p.mean()))
+    t_lap = 1.0 / mach                                  # blob returns to x = 0.5
+    dt = cfl * dx / (mach + 1.0) if scheme == "explicit" else cfl * dx / mach
+    nstep = int(np.ceil(t_lap / dt)); dt = t_lap / nstep
+    peaks = []
+    with np.errstate(all="ignore"):
+        for _ in range(laps):
+            for _ in range(nstep):
+                if scheme == "explicit":
+                    rho, m, E = step_explicit(rho, m, E, dt, dx)
+                else:
+                    rho, m, E = step_psplit(rho, m, E, dt, dx, mstar)
+            peaks.append((rho.max() - 1.0) / 0.2 if np.all(np.isfinite(rho)) else np.nan)
+    p = (G - 1) * (E - 0.5 * m * m / rho)
+    ac = np.max(np.abs(p - p.mean())) / ac0
+    return nstep, dt * (mach + 1.0) / dx, peaks, ac
+
+print("A) one lap, N=100")
+print(f"{'M':>5} {'scheme':>9} {'matCFL':>7} {'acCFL':>7} {'steps':>6} {'peak':>6} {'p-wave':>8}")
+for mach in (0.1, 0.01):
+    for scheme, cfl in (("explicit", 0.9), ("explicit", 2.0), ("psplit", 0.3)):
+        ns, cac, pk, ac = run_laps(scheme, mach, cfl)
+        print(f"{mach:5.2f} {scheme:>9} {cac*mach/(mach+1):7.3f} {cac:7.2f} {ns:6d} {pk[0]:6.3f} {ac:8.2e}")
+
+print("B) P-split, M=0.01, blob peak after laps 1/2/3")
+print(f"{'matCFL':>7}  {'E* with h m* (eq.11)':>22}  {'E* with h m^n':>22}")
+for cfl in (0.2, 0.3, 0.4, 0.5, 0.7, 0.9):
+    row = []
+    for ms in (True, False):
+        pk = run_laps("psplit", 0.01, cfl, laps=3, mstar=ms)[2]
+        row.append(" ".join("  blow" if not np.isfinite(v) or v > 9 else f"{v:6.3f}" for v in pk))
+    print(f"{cfl:7.2f}  {row[0]:>22}  {row[1]:>22}")
+```
+
+```text
+A) one lap, N=100
+    M    scheme  matCFL   acCFL  steps   peak   p-wave
+ 0.10  explicit   0.082    0.90   1223  0.174 2.30e-01
+ 0.10  explicit   0.182    2.00    550    nan      nan
+ 0.10    psplit   0.299    3.29    334  0.853 8.88e-03
+ 0.01  explicit   0.009    0.90  11223  0.142 2.18e-02
+ 0.01  explicit   0.020    2.00   5050    nan      nan
+ 0.01    psplit   0.299   30.24    334  0.857 9.04e-05
+B) P-split, M=0.01, blob peak after laps 1/2/3
+ matCFL    E* with h m* (eq.11)           E* with h m^n
+   0.20     0.666  0.535  0.459     0.554  0.427  0.359
+   0.30     0.857  0.765  0.700     0.596  0.465  0.395
+   0.40     1.272  1.556  1.937     0.649  0.518  0.444
+   0.50     2.176   blow   blow     0.720  0.593  0.516
+   0.70      blow   blow   blow     0.974  0.947  0.927
+   0.90      blow   blow   blow     2.223   blow   blow
+```
+
+Conviene ejecutar el código anterior directamente en el navegador. Los mismos tres esquemas avanzan el mismo tiempo lado a lado.
+
+<PressureSplitBlobRace />
+
+Con los valores por defecto (M = 0.01, ν = 0.30), comprueba que las lecturas de la primera vuelta coinciden con 0.142, 0.857 y 0.596 de las tablas A y B. Luego sube ν a 0.40: la línea rosa cruza 1 y sigue subiendo, y con 0.50 aparece blow-up en la segunda vuelta. La línea amarilla solo colapsa en 0.90.
+
+## Lectura de la tabla A: 11223 frente a 334, 0.142 frente a 0.857
+
+Con M = 0.01, el LLF explícito necesita 11223 pasos por vuelta. P-split termina en 334, unas 34 veces menos. Subir el CFL acústico del explícito a 2.0 diverge (nan) en ambos números de Mach. El límite de CFL acústico es real.
+
+La altura de la mancha importa más que el número de pasos. El LLF explícito retuvo solo 0.142. Ese valor coincide con la altura que se obtiene al repartir la masa de la mancha uniformemente por todo el dominio: $0.08\sqrt{\pi} \approx 0.142$. En una vuelta, la mancha prácticamente desaparece. La causa es la velocidad del sonido dentro de $\alpha$: la mancha lenta recibe 100 veces más difusión numérica.
+
+El 0.857 de P-split apunta en la misma dirección que el resumen del artículo: no hay disipación numérica excesiva a bajo Mach. El pulso acústico retuvo $9.04\times10^{-5}$ de su amplitud. Con CFL acústico 30, el esquema de primer orden casi borra el sonido. Esto concuerda cualitativamente con la sección 5.4.2, que afirma que con CFL 200 los esquemas de primer orden filtran por completo las ondas acústicas.
+
+## Lectura de la tabla B: 0.857 es antidifusión, no precisión
+
+No hay que leer 0.857 como buena precisión. Primero se fija una referencia. Un esquema contracorriente de primer orden con velocidad uniforme $u$ tiene, en su ecuación modificada (la ecuación continua que el esquema discreto resuelve en realidad), el coeficiente de difusión $D = \frac{u\,\Delta x}{2}(1-\nu)$. Una mancha gaussiana decae entonces como
+
+$$
+\frac{\rho_{\max}-1}{0.2} \approx \frac{\sigma}{\sqrt{\sigma^2 + 2Dt}}, \qquad \sigma = \frac{0.08}{\sqrt 2}
+$$
+
+donde $\sigma$ es la desviación estándar de la gaussiana y $t=1/M$ el tiempo de una vuelta.
+
+Con ν = 0.3, $\Delta x = 0.01$ y $u=0.01$ resulta $D = 3.5\times10^{-5}$ y $2Dt = 0.007$. La altura estimada es de unos 0.56. Es una estimación a mano, así que el segundo decimal no es fiable. El 0.596 de la variante $h^n m^n$ queda cerca. La ec. (11) tal cual, con 0.857, se difundió mucho menos de lo que permite la difusión contracorriente. Desde algún lugar entra difusión negativa que cancela parte de ella.
+
+La tabla B es la evidencia. La columna de la ec. (11) con ν = 0.4 crece vuelta a vuelta: 1.272 → 1.556 → 1.937. Por encima del valor exacto 1, ya es amplificación y no disipación. ν = 0.5 diverge en la segunda vuelta. La frontera está entre ν = 0.3 y 0.4. Una lectura posible: la antidifusión escala con $\Delta t$ y la difusión contracorriente disminuye como $(1-\nu)$, así que el signo se invierte al crecer ν. El coeficiente no se derivó analíticamente.
+
+La variante $h^n m^n$ tampoco es gratis. Con ν = 0.7 casi no decae (0.974), y con 0.9 sube a 2.223 en la primera vuelta y diverge en la segunda. La antidifusión se debilitó, pero no desapareció. Una causa candidata es el propio $\alpha=|u|$: la corrección convectiva de la división de presión se come parte de la disipación contracorriente.
+
+## Hasta dónde coincide con el artículo
+
+Se separa lo que reporta el artículo de lo que este texto ejecutó.
+
+| Aspecto | Artículo (citado) | Este texto (ejecutado) |
+|---|---|---|
+| Orden | primero y segundo; el segundo con IMEX Runge–Kutta | solo Euler explícito de primer orden |
+| Prueba acústica a bajo Mach | CFL 3 (material 0.44) con ε = 1/11; CFL 200 (material 0.39) con ε = 10⁻³ | M = 0.01, CFL acústico 30.24 (material 0.30) |
+| Filtrado acústico | filtrado completo en primer orden y CFL alto | el pulso retiene 9.04×10⁻⁵ |
+| Límite de CFL material | sin valor explícito, "C de orden 1" | la ec. (11) tal cual empieza a amplificar entre 0.3 y 0.4 |
+
+El artículo muestra resultados estables con CFL material 0.39–0.44. La reproducción de primer orden ya amplifica en 0.4. No es posible decidir si ambos se contradicen. Los problemas de prueba son distintos y las figuras del artículo muestran sobre todo resultados de segundo orden. La prueba de ondas de presión del artículo tampoco tiene una mancha de densidad grande como esta. La hipótesis aquí es que el gradiente de densidad de la onda de entropía amplifica el desfase temporal entre $h^n$ y $m^*$.
+
+## Límites de esta reproducción
+
+- Solo primer orden en tiempo y espacio. No se implementaron la reconstrucción MinMod ni el IMEX RK del artículo.
+- Un solo problema propio: la mancha de entropía periódica. No se corrieron los tubos de choque (Sod, Lax) ni las toberas.
+- Una sola malla de 100 celdas. No se verificó convergencia de malla.
+- La causa de la antidifusión solo se acotó con experimentos numéricos. No se hizo derivación de la ecuación modificada ni análisis de von Neumann.
+- No se trata la familia de división de flujos (F-split).
+
+El [factor de suavizado del precondicionamiento a bajo Mach](/es/posts/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/), que analiza el precondicionamiento con suavizado local, deja la misma lección. Quitar la rigidez acústica todavía deja otro límite a lo largo de la dirección del flujo.
+
+## Antes de poner el control de CFL material en 0.4
+
+Al adoptar un esquema de división de presión, conviene dar una vuelta con una mancha. Si la altura retenida sale muy por encima de la estimación contracorriente de primer orden, hay que sospechar antidifusión y no precisión. Después se sube ν de 0.1 en 0.1 y se busca dónde la altura retenida cruza 1. El CFL de operación va por debajo de ese punto. El resultado de este experimento es que una sola línea, $h^n m^*$ en el flujo de energía, mueve esa frontera de 0.3–0.4 a 0.7–0.9.
