@@ -31,7 +31,7 @@ import { PostStatLine } from '@/components/StatLine'
 import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import type { Metadata } from 'next'
 import { SITE_URL } from '@/lib/site'
-import { jsonLdHtml, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
+import { jsonLdHtml, WEBSITE_ID, AUTHOR_REF, PUBLISHER_REF } from '@/lib/jsonld'
 import { seriesTitle } from '@/lib/series-title'
 import { getRelatedToolsForPost } from '@/lib/tool-post-links'
 
@@ -200,13 +200,13 @@ export async function generateMetadata({ params }: PostProps): Promise<Metadata>
       tags: post.tags,
       locale: OG_LOCALE[loc],
       alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
-      images: [{ url: ogImgUrl, width: 1200, height: 630, alt: post.title }],
+      images: [{ url: ogImgUrl, width: 1200, height: 630, type: 'image/png', alt: post.title }],
     },
     twitter: {
       card: 'summary_large_image',
       title: post.title,
       description: seo,
-      images: [ogImgUrl],
+      images: [{ url: ogImgUrl, alt: post.title }],
     },
     ...(Object.keys(citationMeta).length > 0 ? { other: citationMeta } : {}),
   }
@@ -281,8 +281,8 @@ export default async function PostPage({ params }: PostProps) {
     ...(seriesCtx ? { position: seriesCtx.index + 1 } : {}),
     wordCount: post.wordCount,
     ...(readMinutes > 0 ? { timeRequired: `PT${readMinutes}M` } : {}),
-    author: { '@id': PERSON_ID },
-    publisher: { '@id': ORG_ID },
+    author: AUTHOR_REF,
+    publisher: PUBLISHER_REF,
     isPartOf: seriesCtx
       ? [
           { '@id': WEBSITE_ID },
@@ -309,7 +309,7 @@ export default async function PostPage({ params }: PostProps) {
               programmingLanguage: 'Python',
               runtimePlatform: 'Python 3 / NumPy',
               codeSampleType: 'full solution',
-              author: { '@id': PERSON_ID },
+              author: AUTHOR_REF,
             },
           ],
         }
@@ -476,12 +476,16 @@ export default async function PostPage({ params }: PostProps) {
       })()}
 
       <div className="mb-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b pb-5 text-xs" style={{ color: 'var(--text-faint)', borderColor: 'var(--border-soft)' }}>
-        <Link href={`/${loc}/about/`} className="link-hover-text-accent" style={{ color: 'var(--text-muted)' }}>유영린 (Younglin Yoo)</Link>
+        {/* 화면의 저자 표기는 JSON-LD author.name(Young-Lin Yoo)과 같은 철자여야 검색엔진이 둘을 같은 사람으로 묶는다.
+            ko 독자에게는 한글 이름을 먼저 보여 준다. rel="author"는 저자 프로필 링크임을 기계가 읽게 한다. */}
+        <Link href={`/${loc}/about/`} rel="author" className="link-hover-text-accent" style={{ color: 'var(--text-muted)' }}>
+          {loc === 'ko' ? '유영린 (Young-Lin Yoo)' : 'Young-Lin Yoo (유영린)'}
+        </Link>
         <span aria-hidden="true">·</span>
         <span>{t(loc, 'post.publishedOn')} <time className="tabular" dateTime={post.date}>{format(parseISO(post.date), 'yyyy.MM.dd')}</time></span>
         {updatedRaw && updatedRaw !== post.date && (
           <span title={t(loc, 'post.updated')}>
-            ({t(loc, 'post.updated')} <span className="tabular">{format(parseISO(updatedRaw), 'yyyy.MM.dd')}</span>)
+            ({t(loc, 'post.updated')} <time className="tabular" dateTime={updatedRaw}>{format(parseISO(updatedRaw), 'yyyy.MM.dd')}</time>)
           </span>
         )}
         {post.editorialOnly && <span className="font-medium" style={{ color: 'var(--text-muted)' }}>{t(loc, 'post.editorialOnly')}</span>}

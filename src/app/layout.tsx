@@ -50,8 +50,11 @@ export const metadata: Metadata = {
   },
   description: 'Field notes from a compressible multiphase CFD researcher — Riemann solvers, interface capturing, paper reviews.',
   metadataBase: new URL(SITE_URL),
-  authors: [{ name: "Younglin's CFD Blog", url: `${SITE_URL}/en/about/` }],
-  creator: "Younglin's CFD Blog",
+  // <meta name="author">는 사이트 이름이 아니라 글쓴이(사람)여야 한다. E-E-A-T 신호이자
+  // AI 답변 엔진이 인용할 때 저자로 표기하는 값이다. JSON-LD의 Person.name과 같은 철자로 맞춘다.
+  authors: [{ name: 'Young-Lin Yoo', url: `${SITE_URL}/en/about/` }],
+  creator: 'Young-Lin Yoo',
+  publisher: "Younglin's CFD Blog",
   category: 'technology',
   openGraph: {
     title: "Younglin's CFD Blog",
@@ -75,11 +78,19 @@ export const metadata: Metadata = {
           ...(process.env.NEXT_PUBLIC_GOOGLE_VERIFICATION
             ? { google: process.env.NEXT_PUBLIC_GOOGLE_VERIFICATION }
             : {}),
-          ...(process.env.NEXT_PUBLIC_BING_VERIFICATION
-            ? { other: { 'msvalidate.01': process.env.NEXT_PUBLIC_BING_VERIFICATION } }
-            : {}),
-          ...(process.env.NEXT_PUBLIC_NAVER_VERIFICATION
-            ? { other: { 'naver-site-verification': process.env.NEXT_PUBLIC_NAVER_VERIFICATION } }
+          // Bing과 Naver를 둘 다 등록하면 예전 코드는 두 번째 spread가 `other`를 통째로 덮어써
+          // Bing 인증 메타가 사라졌다. 한 객체로 합친다.
+          ...(process.env.NEXT_PUBLIC_BING_VERIFICATION || process.env.NEXT_PUBLIC_NAVER_VERIFICATION
+            ? {
+                other: {
+                  ...(process.env.NEXT_PUBLIC_BING_VERIFICATION
+                    ? { 'msvalidate.01': process.env.NEXT_PUBLIC_BING_VERIFICATION }
+                    : {}),
+                  ...(process.env.NEXT_PUBLIC_NAVER_VERIFICATION
+                    ? { 'naver-site-verification': process.env.NEXT_PUBLIC_NAVER_VERIFICATION }
+                    : {}),
+                },
+              }
             : {}),
         },
       }

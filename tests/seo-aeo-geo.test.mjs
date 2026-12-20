@@ -207,6 +207,34 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     }
   })
 
+  test('author entity is a named Person everywhere, every page has one <h1>, and the home description says what the site covers', () => {
+    const sampleSlug = '2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow'
+    // 본문에 `# 제목`이 있어 예전에 <h1>이 두 개 나오던 글
+    const bodyH1Slug = 'fdm-fem-fvm'
+    for (const locale of locales) {
+      for (const slug of [sampleSlug, bodyH1Slug]) {
+        const html = read(`out/${locale}/posts/${slug}/index.html`)
+        assert.equal((html.match(/<h1[\s>]/g) ?? []).length, 1, `${locale}/posts/${slug} must have exactly one <h1>`)
+      }
+      const artHtml = read(`out/${locale}/posts/${sampleSlug}/index.html`)
+      assert.ok(artHtml.includes('<meta name="author" content="Young-Lin Yoo"/>'), `${locale}: meta author must be the person`)
+      assert.ok(artHtml.includes('<meta property="og:image:type" content="image/png"/>'), `${locale}: og:image:type`)
+      const schemas = parseJsonLdBlocks(artHtml, `${locale}/posts/${sampleSlug}`)
+      const article = schemas.find((s) => s['@type'] === 'TechArticle')
+      assert.equal(article.author.name, 'Young-Lin Yoo')
+      assert.equal(article.author['@id'], 'https://cfdblog.cc/#person')
+      assert.equal(article.publisher.name, "Younglin's CFD Blog")
+      assert.ok(article.publisher.logo?.url, 'publisher must carry a logo')
+      const person = schemas.find((s) => s['@type'] === 'Person')
+      assert.ok(person.sameAs.every((u) => !u.includes('doi.org')), 'a DOI identifies a paper, not the person')
+
+      const home = read(`out/${locale}/index.html`)
+      const desc = home.match(/<meta name="description" content="([^"]+)"/)?.[1] ?? ''
+      assert.match(desc, /\d{2,}/, `${locale} home description should state the article count`)
+      assert.ok(desc.length >= 60, `${locale} home description too short: ${desc}`)
+    }
+  })
+
   test('every indexed technical article across all 5 locales carries a non-empty AEO takeaway', () => {
     const generated = JSON.parse(read('.contentlayer/generated/Post/_index.json'))
     const indexed = generated.filter((p) => !p.draft && !p.noindex && !p.editorialOnly)

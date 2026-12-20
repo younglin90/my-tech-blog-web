@@ -39,7 +39,7 @@ export async function generateMetadata({ params }: LocaleLayoutProps): Promise<M
       // 자식 라우트가 자기 opengraph-image를 갖고 있지 않으면 이걸 물려받는다.
       // 태그 상세 약 1,970개마다 카드를 굽는 건 빌드 시간·파일 수 대비 이득이 없고,
       // 대부분 noindex 대상이다. 공유될 때 빈 카드로 나가지 않게만 보장한다.
-      images: [{ url: `${SITE_URL}/${loc}/opengraph-image`, width: 1200, height: 630, alt: siteName }],
+      images: [{ url: `${SITE_URL}/${loc}/opengraph-image`, width: 1200, height: 630, type: 'image/png', alt: siteName }],
     },
     twitter: {
       card: 'summary_large_image',
@@ -68,10 +68,10 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
     description:
       'CFD researcher specializing in compressible multiphase flows, Riemann solvers, interface capturing, and reproducible numerical experiments.',
     url: `${SITE_URL}/en/about/`,
-    sameAs: [
-      'https://github.com/younglin90',
-      'https://doi.org/10.6108/KSPE.2017.21.5.071',
-    ],
+    // sameAs는 "같은 사람을 가리키는 다른 프로필"만 담는다. 논문 DOI는 사람이 아니라 저작물이므로
+    // 아래 subjectOf(ScholarlyArticle, author = 이 Person)로만 연결한다.
+    sameAs: ['https://github.com/younglin90'],
+    mainEntityOfPage: { '@id': `${SITE_URL}/en/about/#webpage` },
     knowsLanguage: LOCALES.map((l) => HREFLANG[l]),
     knowsAbout: [
       'Computational Fluid Dynamics',
@@ -91,6 +91,7 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
         '@id': 'https://doi.org/10.6108/KSPE.2017.21.5.071',
         url: 'https://doi.org/10.6108/KSPE.2017.21.5.071',
         sameAs: 'https://doi.org/10.6108/KSPE.2017.21.5.071',
+        author: { '@id': PERSON_ID },
       },
     ],
   }
