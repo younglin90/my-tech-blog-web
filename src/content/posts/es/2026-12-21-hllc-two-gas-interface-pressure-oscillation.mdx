@@ -1,0 +1,240 @@
+---
+title: "Oscilaciones de presión en una interfaz bigás con HLLC: conservar ρφ, advectar φ y reconstruir U o V"
+date: 2026-12-21
+description: "Se advectó durante un periodo una interfaz entre dos gases con presión y velocidad uniformes usando HLLC. Conservar ρφ dejó un error de presión de 0.19 y advectar φ, 1e-15; con MUSCL, reconstruir U dio 3.7e-3 y V, 1e-15."
+tags: ["HLLC", "Compressible-Multiphase", "Riemann-Solver", "Interface-Capturing"]
+locale: es
+slug: 2026-12-21-hllc-two-gas-interface-pressure-oscillation
+takeaway: "HLLC por sí mismo preserva la interfaz. Las oscilaciones de presión nacen al promediar 1/(γ−1) por masa en celdas mixtas y al limitar variables conservadas una por una. Advectando φ en forma no conservativa y reconstruyendo variables primitivas, el error queda en nivel de redondeo."
+draft: false
+---
+import { MixedCellPressureLab } from '@/components/post-viz/2026-12-21-hllc-two-gas-interface-pressure-oscillation/MixedCellPressureLab'
+import { HllcReconstructionRace } from '@/components/post-viz/2026-12-21-hllc-two-gas-interface-pressure-oscillation/HllcReconstructionRace'
+
+## Un código HLLC estable en un gas empieza a vibrar en la interfaz
+
+Un código HLLC funcionaba bien en tubos de choque de un solo gas. Luego se añadió un segundo gas con otra razón de calores específicos γ. Presión y velocidad eran uniformes; solo se movía la interfaz. La respuesta es obvia: la presión debe seguir en 1. Sin embargo, en pocos pasos la presión junto a la interfaz saltó un 27%.
+
+Este artículo aísla el origen de esa oscilación con cuatro discretizaciones. La nota de HLLC del autor, de 2017, escribe en paralelo el vector U (variables conservadas) y el vector V (variables primitivas), cada uno con su apartado "en flujo bifásico". Casi todas las ecuaciones de la nota se perdieron al convertir el archivo. Por eso se midió directamente cuánto importa esa distinción. Adelantando la conclusión: el culpable no es HLLC.
+
+## Por qué la nota separa U y V
+
+El vector U es $U=(\rho,\ \rho u,\ E)$, las cantidades que se actualizan con diferencias de flujo. El vector V es $V=(\rho,\ u,\ p)$, legible sin pasar por la ecuación de estado (EOS, la relación presión–densidad–energía). En un solo gas ambos contienen la misma información. La transformación es biunívoca.
+
+Al mezclar dos gases, la situación cambia. Para un gas ideal, la energía interna se escribe $\rho e = p\,\phi$ con $\phi = 1/(\gamma-1)$. Si una celda contiene ambos gases, hay que asignarle un $\phi$. Esa regla de mezcla depende de si se decide del lado U o del lado V.
+
+Conviene probarlo en la simulación de abajo. Ejecuta advección upwind de primer orden con velocidad fija igual a 1, mezcla $\phi$ de dos maneras y recalcula la presión con la EOS.
+
+<MixedCellPressureLab />
+
+La curva rosa transporta $\rho\phi$ como cantidad conservada y la presión se aparta de 1 en las celdas mixtas. La curva azul transporta $\phi$ y se mantiene en 1 para cualquier número de Courant o razón de densidades. Con razón de densidades 1, ambas curvas coinciden.
+
+## Una celda mixta, un error de presión
+
+Basta seguir a mano un paso upwind de primer orden. Con número de Courant $\nu$, la celda $i$ pasa a $q_i^{n+1}=(1-\nu)q_i+\nu q_{i-1}$. Tanto $\rho$ como $\rho e$ siguen esta regla. Como la presión inicial es 1, $\rho e=\phi$, así que el nuevo $\rho e$ es un promedio volumétrico de $\phi$.
+
+$$
+p^{n+1}_i=\frac{(\rho e)^{n+1}_i}{\phi^{n+1}_i}=\frac{(1-\nu)\phi_i+\nu\phi_{i-1}}{\phi^{n+1}_i}
+$$
+
+Aquí $\phi^{n+1}_i$ es el $1/(\gamma-1)$ asignado a la celda mixta. El numerador es un promedio volumétrico, así que el denominador también debe serlo para que $p=1$. Conservar $\rho\phi$ convierte el denominador en un **promedio ponderado por masa** de $\phi$. Si las densidades difieren, los dos promedios difieren. Esa diferencia es el error de presión.
+
+Abgrall (1996, *J. Comput. Phys.* 125) señaló este problema. La solución es resolver $\phi$ con la ecuación de advección $\phi_t+u\phi_x=0$ en lugar de una ley de conservación: la llamada formulación cuasiconservativa.
+
+## Cómo acoplar el flujo HLLC con la advección de φ
+
+HLLC (Toro–Spruce–Speares 1994) coloca una onda de contacto $S_*$ entre las velocidades de onda izquierda y derecha $S_L,\ S_R$.
+
+$$
+S_*=\frac{p_R-p_L+\rho_L u_L(S_L-u_L)-\rho_R u_R(S_R-u_R)}{\rho_L(S_L-u_L)-\rho_R(S_R-u_R)}
+$$
+
+Para $K=L,R$, el estado estrella es $\rho_{*K}=\rho_K\chi_K$ con $\chi_K=(S_K-u_K)/(S_K-S_*)$. La energía es:
+
+$$
+E_{*K}=\rho_{*K}\left[\frac{E_K}{\rho_K}+(S_*-u_K)\left(S_*+\frac{p_K}{\rho_K(S_K-u_K)}\right)\right]
+$$
+
+$S_*$ es la velocidad del contacto y $\chi_K$, la razón de compresión. El flujo es $F_{*K}=F_K+S_K(U_{*K}-U_K)$. Con presión y velocidad uniformes, $S_*=u$ y el flujo se reduce a advección pura. Es decir, HLLC mantiene exactamente un contacto aislado.
+
+$\phi$ se actualiza con una corrección no conservativa sobre el promedio de celda (siguiendo a Johnsen–Colonius 2006, *J. Comput. Phys.* 219).
+
+$$
+\phi_i^{n+1}=\phi_i-\frac{\Delta t}{\Delta x}\Big[(u\phi)_{i+\frac12}-(u\phi)_{i-\frac12}-\phi_i\big(u_{i+\frac12}-u_{i-\frac12}\big)\Big]
+$$
+
+$u_{i+1/2}$ es la velocidad de cara $u_K+S_K(\chi_K-1)$, coherente con el estado estrella de HLLC. Con velocidad uniforme, $u_{i+1/2}=u$ y el corchete se reduce a advección upwind pura.
+
+## Código: una interfaz, cuatro esquemas, un periodo
+
+El caso de prueba es un bloque de gas en el dominio periódico $[0,1]$: $\gamma=1.67$ en $0.25<x<0.75$ y $\gamma=1.4$ fuera. $u=1$ y $p=1$ son uniformes. La densidad interior es 10 veces mayor y se multiplica por una variación senoidal $1+0.3\sin 6\pi x$ ajena a la interfaz. Esa variación revela la diferencia entre reconstrucciones de segundo orden. Tras un periodo, $t=1$, se mide $\max|p-1|$.
+
+- `cons1`: primer orden, conserva $\rho\phi$
+- `quasi1`: primer orden, advección cuasiconservativa de $\phi$
+- `muscl_U`: MUSCL minmod + SSP-RK2, reconstruye $(\rho,\rho u,E,\phi)$
+- `muscl_V`: el mismo MUSCL, reconstruye $(\rho,u,p,\phi)$
+
+```python
+import numpy as np
+
+def prim_to_cons(rho, u, p, phi):
+    # phi = 1/(gamma-1), rho*e = p*phi
+    return np.array([rho, rho*u, p*phi + 0.5*rho*u*u, phi])
+
+def cons_to_prim(U):
+    rho, mom, E, phi = U
+    u = mom/rho
+    p = (E - 0.5*rho*u*u)/phi
+    return rho, u, p, phi
+
+def minmod(a, b):
+    return np.where(a*b > 0, np.sign(a)*np.minimum(abs(a), abs(b)), 0.0)
+
+def hllc_face(WL, WR):
+    rL, uL, pL, fL = WL
+    rR, uR, pR, fR = WR
+    cL = np.sqrt((1 + 1/fL)*pL/rL)
+    cR = np.sqrt((1 + 1/fR)*pR/rR)
+    SL = np.minimum(uL - cL, uR - cR)
+    SR = np.maximum(uL + cL, uR + cR)
+    Ss = (pR - pL + rL*uL*(SL - uL) - rR*uR*(SR - uR)) / (rL*(SL - uL) - rR*(SR - uR))
+    def side(r, u, p, f, S):
+        U = prim_to_cons(r, u, p, f)
+        F = np.array([r*u, r*u*u + p, (U[2] + p)*u, u*f])
+        k = (S - u)/(S - Ss)
+        Us = np.array([r*k, r*k*Ss, r*k*(U[2]/r + (Ss - u)*(Ss + p/(r*(S - u)))), f*k])
+        Fs = F + S*(Us - U)
+        uface = u + S*(k - 1)          # interface velocity for the phi source
+        return U, F, Fs, uface
+    UL, FL, FsL, ufL = side(rL, uL, pL, fL, SL)
+    UR, FR, FsR, ufR = side(rR, uR, pR, fR, SR)
+    F = np.where(SL >= 0, FL, np.where(Ss >= 0, FsL, np.where(SR > 0, FsR, FR)))
+    uf = np.where(SL >= 0, uL, np.where(Ss >= 0, ufL, np.where(SR > 0, ufR, uR)))
+    return F, uf, max(abs(SL).max(), abs(SR).max())
+
+def rhs(U, dx, mode):
+    # mode: 'cons1' | 'quasi1' | 'muscl_U' | 'muscl_V'
+    W = np.array(cons_to_prim(U))
+    if mode == 'cons1':
+        W[3] = U[3]/U[0]            # U[3] stores rho*phi
+        W[2] = (U[2] - 0.5*U[1]**2/U[0])/W[3]
+    if mode in ('muscl_U', 'muscl_V'):
+        Q = U if mode == 'muscl_U' else W
+        s = minmod(Q - np.roll(Q, 1, 1), np.roll(Q, -1, 1) - Q)
+        QL, QR = Q + 0.5*s, np.roll(Q - 0.5*s, -1, 1)
+        if mode == 'muscl_U':
+            WL, WR = np.array(cons_to_prim(QL)), np.array(cons_to_prim(QR))
+        else:
+            WL, WR = QL, QR
+    else:
+        WL, WR = W, np.roll(W, -1, 1)
+    F, uf, smax = hllc_face(WL, WR)
+    if mode == 'cons1':
+        F[3] = F[0]*np.where(F[0] >= 0, WL[3], WR[3])   # upwinded rho*phi flux
+    R = -(F - np.roll(F, 1, 1))/dx
+    if mode != 'cons1':
+        R[3] += W[3]*(uf - np.roll(uf, 1))/dx           # -u dphi/dx form
+    return R, smax
+
+def advect_interface(mode, N=100, ratio=10.0, g2=1.67, cfl=0.5, tend=1.0, amp=0.3):
+    dx = 1.0/N
+    x = (np.arange(N) + 0.5)*dx
+    inside = (x > 0.25) & (x < 0.75)
+    rho = np.where(inside, ratio, 1.0)*(1 + amp*np.sin(6*np.pi*x))
+    phi = np.where(inside, 1/(g2 - 1), 1/(1.4 - 1))
+    U = prim_to_cons(rho, np.ones(N), np.ones(N), phi)
+    if mode == 'cons1':
+        U[3] = rho*phi
+    t, nstep = 0.0, 0
+    while t < tend - 1e-12:
+        _, smax = rhs(U, dx, mode)
+        dt = min(cfl*dx/smax, tend - t)
+        if mode.startswith('muscl'):
+            R1, _ = rhs(U, dx, mode); U1 = U + dt*R1
+            R2, _ = rhs(U1, dx, mode); U = 0.5*(U + U1 + dt*R2)
+        else:
+            R1, _ = rhs(U, dx, mode); U = U + dt*R1
+        t += dt; nstep += 1
+    rho, u, p, ph = cons_to_prim(U)
+    if mode == 'cons1':
+        ph = U[3]/U[0]; p = (U[2] - 0.5*rho*u*u)/ph
+    g = 1 + 1/ph
+    smear = int(np.sum((g > 1.4 + 0.01*(g2 - 1.4)) & (g < g2 - 0.01*(g2 - 1.4))))
+    return np.abs(p - 1).max(), np.abs(u - 1).max(), smear, nstep
+
+print("interface advection: u=1, p=1, rho ratio 10, gamma 1.4 | 1.67, N=100, CFL 0.5, t=1")
+print(f"{'variant':10s} {'max|p-1|':>10s} {'max|u-1|':>10s} {'smear':>6s} {'steps':>6s}")
+for m in ['cons1', 'quasi1', 'muscl_U', 'muscl_V']:
+    ep, eu, sm, ns = advect_interface(m)
+    print(f"{m:10s} {ep:10.2e} {eu:10.2e} {sm:6d} {ns:6d}")
+print("cons1 at t=0.02:", f"{advect_interface('cons1', tend=0.02)[0]:.2e}")
+print()
+print("max|p-1| at t=1: muscl_U vs muscl_V")
+cases = [("single gas 1.4|1.4, amp 0.3", dict(g2=1.4)),
+         ("ratio 10, amp 0.0", dict(amp=0.0)),
+         ("ratio 1,  amp 0.3", dict(ratio=1.0)),
+         ("ratio 10, amp 0.3", dict()),
+         ("ratio 100, amp 0.3", dict(ratio=100.0)),
+         ("ratio 10, amp 0.3, N=200", dict(N=200))]
+for name, kw in cases:
+    eU = advect_interface('muscl_U', **kw)[0]
+    eV = advect_interface('muscl_V', **kw)[0]
+    print(f"{name:28s} U: {eU:9.2e}  V: {eV:9.2e}")
+```
+
+```text
+interface advection: u=1, p=1, rho ratio 10, gamma 1.4 | 1.67, N=100, CFL 0.5, t=1
+variant      max|p-1|   max|u-1|  smear  steps
+cons1        1.88e-01   1.51e-02     78    460
+quasi1       3.55e-15   1.78e-15     82    454
+muscl_U      3.66e-03   2.94e-03     42    474
+muscl_V      4.44e-15   2.00e-15     42    474
+cons1 at t=0.02: 2.75e-01
+
+max|p-1| at t=1: muscl_U vs muscl_V
+single gas 1.4|1.4, amp 0.3  U:  5.88e-15  V:  6.22e-15
+ratio 10, amp 0.0            U:  1.12e-14  V:  5.55e-15
+ratio 1,  amp 0.3            U:  1.69e-03  V:  3.11e-15
+ratio 10, amp 0.3            U:  3.66e-03  V:  4.44e-15
+ratio 100, amp 0.3           U:  1.83e-02  V:  5.64e-14
+ratio 10, amp 0.3, N=200     U:  1.99e-03  V:  7.11e-15
+```
+
+Ahora el código anterior puede ejecutarse en el navegador. Se eligen dos variantes y la misma interfaz se advecta en paralelo durante un periodo.
+
+<HllcReconstructionRace />
+
+Con los valores por defecto, `muscl_U` (rosa) termina cerca de 3.7e-3 y `muscl_V` (azul) cerca de 1e-15. Al bajar `amp` a 0, `muscl_U` también cae a nivel de redondeo. Si la variante izquierda se cambia a `cons1`, aparece el pico inicial de error de presión de cerca de 0.27.
+
+## Cuatro números de la tabla: 0.19, 1e-15, 3.7e-3, 1e-15
+
+`cons1` genera un error de presión de 0.27 en 0.02 unidades de tiempo. Tras un periodo quedan 0.19. El error de velocidad de 1.5e-2 es una onda acústica espuria impulsada por ese gradiente de presión. Las 78 celdas mixtas (`smear`) también provienen de esa onda, que agita el perfil de γ.
+
+`quasi1` tiene el mismo primer orden y un error de 3.6e-15. Ambos usan el mismo flujo HLLC. Solo cambió una línea: la actualización de $\phi$. El cálculo a mano de la sección anterior se confirma.
+
+`muscl_U` afila la interfaz a 42 celdas pero deja un error de presión de 3.7e-3. `muscl_V` logra las mismas 42 celdas con un error de 4.4e-15. La segunda tabla separa las condiciones.
+
+- Con un solo gas, el error de la reconstrucción U es cero aun con la variación senoidal.
+- Con dos gases cuya densidad cambia solo en la interfaz (`amp 0`), es cero.
+- Con razón de densidades 1, un salto de γ más la variación senoidal da 1.7e-3.
+- Con razón 100 sube a 1.8e-2. Con N=200 es 2.0e-3: reducir la celda a la mitad apenas lo reduce a la mitad.
+
+## Por qué la reconstrucción U falla solo cuando coinciden ambas condiciones
+
+La presión en la cara es $p_f=(E_f-\tfrac12(\rho u)_f^2/\rho_f)/\phi_f$. Con $u=1$, $(\rho u)_f=\rho_f$, así que la velocidad es exacta. Queda la reconstrucción de $E=\phi+\tfrac12\rho$. Para $p_f=1$ se necesita $\mathrm{minmod}(\Delta E)=\mathrm{minmod}(\Delta\phi)+\tfrac12\mathrm{minmod}(\Delta\rho)$.
+
+Minmod es no lineal, así que esta suma no está garantizada. Se cumple cuando $\Delta\phi=0$ (un solo gas) o cuando $\Delta\phi$ y $\Delta\rho$ varían en la misma proporción (`amp 0`). Solo se rompe cuando las dos pendientes siguen patrones distintos. Las cuatro filas de la tabla siguen exactamente esta división. La reconstrucción V reconstruye $p$ y $u$ directamente, por lo que $p_f=1$ en la cara de forma trivial.
+
+Este argumento se limita a $u$ uniforme. En flujos generales, la no linealidad de $(\rho u)^2/\rho$ es otra fuente de error.
+
+## Hasta dónde llega este experimento
+
+- Solo se cubren dos gases ideales (modelo γ). Un stiffened gas requiere $\rho e=\phi p+\psi$ y una segunda cantidad advectada. No se probaron las condiciones aire–agua del [artículo sobre el problema de Riemann con stiffened gas](/es/posts/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/).
+- La advección de una interfaz es el caso más simple. Cuando un choque cruza la interfaz, la forma cuasiconservativa también deja un error de conservación. Aquí no se midió.
+- Solo se probó una reconstrucción, MUSCL minmod. No se probaron WENO ni la reconstrucción en variables características.
+- El problema de precisión aparte que surge a bajo Mach se trata en el [artículo sobre precondicionamiento a bajo Mach](/es/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/). Aquí el gas exterior está a $M\approx0.85$ y el interior a $M\approx2.4$.
+- Los modelos de interfaz difusa que resuelven la fracción de volumen siguen la ruta del [artículo sobre Baer–Nunziato reducido](/es/posts/2026-12-13-reduced-baer-nunziato-piston-riemann/).
+
+## Un problema para correr en cualquier código HLLC multifásico heredado
+
+Se coloca un bloque que difiere solo en γ dentro de presión y velocidad uniformes y se corre un periodo. La densidad se multiplica por una variación ajena a la interfaz. Si $\max|p-1|$ supera 1e-12, hay que revisar dos puntos: si $1/(\gamma-1)$ se promedia por masa y si el limitador actúa sobre variables conservadas. La prueba tarda segundos y separa estos dos defectos con independencia de la calidad de la función de flujo.

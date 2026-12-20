@@ -1,0 +1,240 @@
+---
+title: "HLLC 双气体界面的压力振荡：ρφ 守恒、φ 对流、U 与 V 重构四种方案比较"
+date: 2026-12-21
+description: "用 HLLC 将压力、速度均匀的双气体界面对流一个周期。ρφ 守恒压力误差 0.19，φ 对流为 1e-15；MUSCL 中 U 重构为 3.7e-3，V 重构为 1e-15。"
+tags: ["HLLC", "Compressible-Multiphase", "Riemann-Solver", "Interface-Capturing"]
+locale: zh
+slug: 2026-12-21-hllc-two-gas-interface-pressure-oscillation
+takeaway: "HLLC 本身能保持界面。压力振荡来自两处：混合单元中按质量加权混合 1/(γ−1)，以及用限制器逐个重构守恒变量。以非守恒形式对流 φ 并重构原始变量，误差降到舍入水平。"
+draft: false
+---
+import { MixedCellPressureLab } from '@/components/post-viz/2026-12-21-hllc-two-gas-interface-pressure-oscillation/MixedCellPressureLab'
+import { HllcReconstructionRace } from '@/components/post-viz/2026-12-21-hllc-two-gas-interface-pressure-oscillation/HllcReconstructionRace'
+
+## 单相中正常的 HLLC 在界面处开始抖动
+
+一段在单相激波管上运行良好的 HLLC 代码，加入了第二种气体。两种气体的比热比 γ 不同。压力和速度都均匀，只让界面流动。答案显而易见：压力应始终为 1。然而几步之后，界面旁的压力跳了 27%。
+
+本文用四种离散方式拆解这种振荡的来源。作者 2017 年的 HLLC 笔记并列写出 U 向量（守恒变量）和 V 向量（原始变量）两种形式，并各自附有"在两相流中"一项。笔记中的公式在格式转换时几乎全部丢失。因此我们直接计算了这一区分到底带来多大差别。先说结论：罪魁祸首不是 HLLC。
+
+## 笔记为何分开写 U 和 V
+
+U 向量是 $U=(\rho,\ \rho u,\ E)$，即由通量差分更新的量。V 向量是 $V=(\rho,\ u,\ p)$，无需经过状态方程（EOS，压力—密度—能量关系）即可直接读出。单相时两者承载相同的信息，变换也是一一对应的。
+
+两种气体混合后情况就不同了。对理想气体，内能可写为 $\rho e = p\,\phi$，其中 $\phi = 1/(\gamma-1)$。一个单元同时含两种气体时，必须给该单元指定一个 $\phi$。这个"混合规则"取决于在 U 侧还是 V 侧决定。
+
+在下面的模拟中亲手操作一下。它以固定速度 1 做一阶迎风对流，用两种方式混合 $\phi$，再由 EOS 重新计算压力。
+
+<MixedCellPressureLab />
+
+粉色曲线把 $\rho\phi$ 当作守恒量输运，混合单元中压力偏离 1。蓝色曲线输运 $\phi$ 本身，无论 Courant 数或密度比怎样变化，都紧贴 1。把密度比设为 1，可以看到两条曲线重合。
+
+## 一个混合单元里的压力偏差
+
+手算一阶迎风的一步。设 Courant 数为 $\nu$，单元 $i$ 的新值为 $q_i^{n+1}=(1-\nu)q_i+\nu q_{i-1}$。$\rho$ 和 $\rho e$ 都按此式更新。初始压力为 1，故 $\rho e=\phi$，新的 $\rho e$ 就是 $\phi$ 的体积平均。
+
+$$
+p^{n+1}_i=\frac{(\rho e)^{n+1}_i}{\phi^{n+1}_i}=\frac{(1-\nu)\phi_i+\nu\phi_{i-1}}{\phi^{n+1}_i}
+$$
+
+其中 $\phi^{n+1}_i$ 是赋给混合单元的 $1/(\gamma-1)$。分子是体积平均，分母也必须是体积平均才能得到 $p=1$。若守恒 $\rho\phi$，分母变成 $\phi$ 的**质量加权平均**。密度不同时两种平均不同，差值就是压力误差。
+
+Abgrall（1996，*J. Comput. Phys.* 125）指出了这一问题。解决办法是不用守恒形式，而用对流方程 $\phi_t+u\phi_x=0$ 求解 $\phi$，即所谓准守恒（quasi-conservative）形式。
+
+## HLLC 通量与 φ 对流的衔接
+
+HLLC（Toro–Spruce–Speares 1994）在左右波速 $S_L,\ S_R$ 之间放置接触间断 $S_*$。
+
+$$
+S_*=\frac{p_R-p_L+\rho_L u_L(S_L-u_L)-\rho_R u_R(S_R-u_R)}{\rho_L(S_L-u_L)-\rho_R(S_R-u_R)}
+$$
+
+对 $K=L,R$，中间状态为 $\rho_{*K}=\rho_K\chi_K$，$\chi_K=(S_K-u_K)/(S_K-S_*)$。能量如下。
+
+$$
+E_{*K}=\rho_{*K}\left[\frac{E_K}{\rho_K}+(S_*-u_K)\left(S_*+\frac{p_K}{\rho_K(S_K-u_K)}\right)\right]
+$$
+
+$S_*$ 是接触波速度，$\chi_K$ 是压缩比。通量为 $F_{*K}=F_K+S_K(U_{*K}-U_K)$。压力和速度均匀时 $S_*=u$，通量退化为纯对流。也就是说，HLLC 能精确保持孤立的接触面。
+
+$\phi$ 在单元平均上附加非守恒项进行更新（采用 Johnsen–Colonius 2006，*J. Comput. Phys.* 219 的做法）。
+
+$$
+\phi_i^{n+1}=\phi_i-\frac{\Delta t}{\Delta x}\Big[(u\phi)_{i+\frac12}-(u\phi)_{i-\frac12}-\phi_i\big(u_{i+\frac12}-u_{i-\frac12}\big)\Big]
+$$
+
+$u_{i+1/2}$ 是与 HLLC 中间状态一致的界面速度 $u_K+S_K(\chi_K-1)$。速度均匀时 $u_{i+1/2}=u$，方括号退化为纯迎风对流。
+
+## 代码：同一界面用四种方案跑一个周期
+
+测试问题是周期区域 $[0,1]$ 上的一块气体：$0.25<x<0.75$ 内 $\gamma=1.67$，外部 $\gamma=1.4$。$u=1$、$p=1$ 均匀。内部密度为外部的 10 倍，并乘以与界面无关的正弦变化 $1+0.3\sin 6\pi x$。这一变化能暴露二阶重构之间的差异。一个周期 $t=1$ 后测量 $\max|p-1|$。
+
+- `cons1`：一阶，守恒 $\rho\phi$
+- `quasi1`：一阶，$\phi$ 准守恒对流
+- `muscl_U`：minmod MUSCL + SSP-RK2，重构 $(\rho,\rho u,E,\phi)$
+- `muscl_V`：同样的 MUSCL，重构 $(\rho,u,p,\phi)$
+
+```python
+import numpy as np
+
+def prim_to_cons(rho, u, p, phi):
+    # phi = 1/(gamma-1), rho*e = p*phi
+    return np.array([rho, rho*u, p*phi + 0.5*rho*u*u, phi])
+
+def cons_to_prim(U):
+    rho, mom, E, phi = U
+    u = mom/rho
+    p = (E - 0.5*rho*u*u)/phi
+    return rho, u, p, phi
+
+def minmod(a, b):
+    return np.where(a*b > 0, np.sign(a)*np.minimum(abs(a), abs(b)), 0.0)
+
+def hllc_face(WL, WR):
+    rL, uL, pL, fL = WL
+    rR, uR, pR, fR = WR
+    cL = np.sqrt((1 + 1/fL)*pL/rL)
+    cR = np.sqrt((1 + 1/fR)*pR/rR)
+    SL = np.minimum(uL - cL, uR - cR)
+    SR = np.maximum(uL + cL, uR + cR)
+    Ss = (pR - pL + rL*uL*(SL - uL) - rR*uR*(SR - uR)) / (rL*(SL - uL) - rR*(SR - uR))
+    def side(r, u, p, f, S):
+        U = prim_to_cons(r, u, p, f)
+        F = np.array([r*u, r*u*u + p, (U[2] + p)*u, u*f])
+        k = (S - u)/(S - Ss)
+        Us = np.array([r*k, r*k*Ss, r*k*(U[2]/r + (Ss - u)*(Ss + p/(r*(S - u)))), f*k])
+        Fs = F + S*(Us - U)
+        uface = u + S*(k - 1)          # interface velocity for the phi source
+        return U, F, Fs, uface
+    UL, FL, FsL, ufL = side(rL, uL, pL, fL, SL)
+    UR, FR, FsR, ufR = side(rR, uR, pR, fR, SR)
+    F = np.where(SL >= 0, FL, np.where(Ss >= 0, FsL, np.where(SR > 0, FsR, FR)))
+    uf = np.where(SL >= 0, uL, np.where(Ss >= 0, ufL, np.where(SR > 0, ufR, uR)))
+    return F, uf, max(abs(SL).max(), abs(SR).max())
+
+def rhs(U, dx, mode):
+    # mode: 'cons1' | 'quasi1' | 'muscl_U' | 'muscl_V'
+    W = np.array(cons_to_prim(U))
+    if mode == 'cons1':
+        W[3] = U[3]/U[0]            # U[3] stores rho*phi
+        W[2] = (U[2] - 0.5*U[1]**2/U[0])/W[3]
+    if mode in ('muscl_U', 'muscl_V'):
+        Q = U if mode == 'muscl_U' else W
+        s = minmod(Q - np.roll(Q, 1, 1), np.roll(Q, -1, 1) - Q)
+        QL, QR = Q + 0.5*s, np.roll(Q - 0.5*s, -1, 1)
+        if mode == 'muscl_U':
+            WL, WR = np.array(cons_to_prim(QL)), np.array(cons_to_prim(QR))
+        else:
+            WL, WR = QL, QR
+    else:
+        WL, WR = W, np.roll(W, -1, 1)
+    F, uf, smax = hllc_face(WL, WR)
+    if mode == 'cons1':
+        F[3] = F[0]*np.where(F[0] >= 0, WL[3], WR[3])   # upwinded rho*phi flux
+    R = -(F - np.roll(F, 1, 1))/dx
+    if mode != 'cons1':
+        R[3] += W[3]*(uf - np.roll(uf, 1))/dx           # -u dphi/dx form
+    return R, smax
+
+def advect_interface(mode, N=100, ratio=10.0, g2=1.67, cfl=0.5, tend=1.0, amp=0.3):
+    dx = 1.0/N
+    x = (np.arange(N) + 0.5)*dx
+    inside = (x > 0.25) & (x < 0.75)
+    rho = np.where(inside, ratio, 1.0)*(1 + amp*np.sin(6*np.pi*x))
+    phi = np.where(inside, 1/(g2 - 1), 1/(1.4 - 1))
+    U = prim_to_cons(rho, np.ones(N), np.ones(N), phi)
+    if mode == 'cons1':
+        U[3] = rho*phi
+    t, nstep = 0.0, 0
+    while t < tend - 1e-12:
+        _, smax = rhs(U, dx, mode)
+        dt = min(cfl*dx/smax, tend - t)
+        if mode.startswith('muscl'):
+            R1, _ = rhs(U, dx, mode); U1 = U + dt*R1
+            R2, _ = rhs(U1, dx, mode); U = 0.5*(U + U1 + dt*R2)
+        else:
+            R1, _ = rhs(U, dx, mode); U = U + dt*R1
+        t += dt; nstep += 1
+    rho, u, p, ph = cons_to_prim(U)
+    if mode == 'cons1':
+        ph = U[3]/U[0]; p = (U[2] - 0.5*rho*u*u)/ph
+    g = 1 + 1/ph
+    smear = int(np.sum((g > 1.4 + 0.01*(g2 - 1.4)) & (g < g2 - 0.01*(g2 - 1.4))))
+    return np.abs(p - 1).max(), np.abs(u - 1).max(), smear, nstep
+
+print("interface advection: u=1, p=1, rho ratio 10, gamma 1.4 | 1.67, N=100, CFL 0.5, t=1")
+print(f"{'variant':10s} {'max|p-1|':>10s} {'max|u-1|':>10s} {'smear':>6s} {'steps':>6s}")
+for m in ['cons1', 'quasi1', 'muscl_U', 'muscl_V']:
+    ep, eu, sm, ns = advect_interface(m)
+    print(f"{m:10s} {ep:10.2e} {eu:10.2e} {sm:6d} {ns:6d}")
+print("cons1 at t=0.02:", f"{advect_interface('cons1', tend=0.02)[0]:.2e}")
+print()
+print("max|p-1| at t=1: muscl_U vs muscl_V")
+cases = [("single gas 1.4|1.4, amp 0.3", dict(g2=1.4)),
+         ("ratio 10, amp 0.0", dict(amp=0.0)),
+         ("ratio 1,  amp 0.3", dict(ratio=1.0)),
+         ("ratio 10, amp 0.3", dict()),
+         ("ratio 100, amp 0.3", dict(ratio=100.0)),
+         ("ratio 10, amp 0.3, N=200", dict(N=200))]
+for name, kw in cases:
+    eU = advect_interface('muscl_U', **kw)[0]
+    eV = advect_interface('muscl_V', **kw)[0]
+    print(f"{name:28s} U: {eU:9.2e}  V: {eV:9.2e}")
+```
+
+```text
+interface advection: u=1, p=1, rho ratio 10, gamma 1.4 | 1.67, N=100, CFL 0.5, t=1
+variant      max|p-1|   max|u-1|  smear  steps
+cons1        1.88e-01   1.51e-02     78    460
+quasi1       3.55e-15   1.78e-15     82    454
+muscl_U      3.66e-03   2.94e-03     42    474
+muscl_V      4.44e-15   2.00e-15     42    474
+cons1 at t=0.02: 2.75e-01
+
+max|p-1| at t=1: muscl_U vs muscl_V
+single gas 1.4|1.4, amp 0.3  U:  5.88e-15  V:  6.22e-15
+ratio 10, amp 0.0            U:  1.12e-14  V:  5.55e-15
+ratio 1,  amp 0.3            U:  1.69e-03  V:  3.11e-15
+ratio 10, amp 0.3            U:  3.66e-03  V:  4.44e-15
+ratio 100, amp 0.3           U:  1.83e-02  V:  5.64e-14
+ratio 10, amp 0.3, N=200     U:  1.99e-03  V:  7.11e-15
+```
+
+在浏览器里直接运行上面的代码。选两个方案，同时将同一界面对流一个周期。
+
+<HllcReconstructionRace />
+
+默认参数下跑完，粉色 `muscl_U` 停在约 3.7e-3，蓝色 `muscl_V` 停在 1e-15 附近。把 `amp` 降到 0，`muscl_U` 也降到舍入水平。把左侧切换为 `cons1`，可以看到初期接近 0.27 的压力误差尖峰。
+
+## 表中的四个数字：0.19、1e-15、3.7e-3、1e-15
+
+`cons1` 在 0.02 个时间单位内就产生 0.27 的压力误差，一个周期后仍剩 0.19。速度误差 1.5e-2 是该压力梯度激发的虚假声波。界面混合单元数（`smear`）为 78，也是这股声波扰动 γ 分布的结果。
+
+`quasi1` 精度同为一阶，误差却是 3.6e-15。两者的通量函数是同一个 HLLC，只改了 $\phi$ 的更新式这一行。上一节的手算得到了直接验证。
+
+`muscl_U` 把界面压缩到 42 个单元，但留下 3.7e-3 的压力误差。`muscl_V` 同样 42 个单元，误差为 4.4e-15。第二张表区分了条件。
+
+- 单一气体时，即使有正弦变化，U 重构误差也为 0。
+- 两种气体但密度只在界面处变化（`amp 0`）时，误差为 0。
+- 密度比为 1，但 γ 跳跃与正弦变化叠加时，误差为 1.7e-3。
+- 密度比 100 时增至 1.8e-2。N=200 时为 2.0e-3，网格加密一倍误差只大约减半。
+
+## 为什么 U 重构只在两个条件叠加时出错
+
+界面压力为 $p_f=(E_f-\tfrac12(\rho u)_f^2/\rho_f)/\phi_f$。$u=1$ 时 $(\rho u)_f=\rho_f$，速度是精确的。剩下的是 $E=\phi+\tfrac12\rho$ 的重构。要得到 $p_f=1$，需满足 $\mathrm{minmod}(\Delta E)=\mathrm{minmod}(\Delta\phi)+\tfrac12\mathrm{minmod}(\Delta\rho)$。
+
+minmod 是非线性的，不保证这一加法成立。当 $\Delta\phi=0$（单一气体），或 $\Delta\phi$ 与 $\Delta\rho$ 按相同比例变化（`amp 0`）时等式成立。只有两个斜率模式不同时才被破坏。表中四行恰好遵循这一划分。V 重构直接重构 $p$ 和 $u$，因此界面上 $p_f=1$ 自然成立。
+
+这一解释仅限于 $u$ 均匀的情形。一般流动中，$(\rho u)^2/\rho$ 的非线性也是误差来源。
+
+## 本实验的边界
+
+- 只涉及两种理想气体（γ 模型）。Stiffened gas 的形式为 $\rho e=\phi p+\psi$，需要第二个对流量。未在 [Stiffened gas 黎曼解一文](/zh/posts/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/) 的空气—水条件下验证。
+- 界面对流是最简单的情形。激波穿过界面时，准守恒形式也会留下守恒误差，本文未测量其大小。
+- 重构只有 minmod MUSCL 一种，未测试 WENO 或特征变量重构。
+- 低马赫下另一类精度问题另见 [低马赫预处理一文](/zh/posts/2026-12-11-weiss-smith-preconditioner-condition-number-cutoff/)。本文外部气体 $M\approx0.85$，内部气体 $M\approx2.4$。
+- 直接求解体积分数的扩散界面模型，沿用 [简化 Baer–Nunziato 一文](/zh/posts/2026-12-13-reduced-baer-nunziato-piston-riemann/) 的思路。
+
+## 接手多相 HLLC 代码时先跑的一道题
+
+在均匀压力、速度中放入只有 γ 不同的气体块，跑一个周期。密度乘以与界面无关的变化。若 $\max|p-1|$ 超过 1e-12，检查两处：$1/(\gamma-1)$ 是否按质量加权混合，以及限制器是否作用在守恒变量上。这个测试几秒钟就能跑完，并且与通量函数的好坏无关，能把这两类缺陷区分开来。
