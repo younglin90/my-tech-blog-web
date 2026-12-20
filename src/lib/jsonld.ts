@@ -9,6 +9,27 @@ export const PERSON_ID = `${SITE_URL}/#person`
 export const ORG_ID = `${SITE_URL}/#organization`
 export const WEBSITE_ID = `${SITE_URL}/#website`
 
+export const AUTHOR_NAME = 'Young-Lin Yoo'
+export const PUBLISHER_NAME = "Younglin's CFD Blog"
+
+// 저자·발행자 참조. @id만 두면 같은 페이지의 Person/Organization 노드를 그래프로 해석하는
+// 파서(Google)만 이름을 얻는다. Rich Results 검사와 다수의 AI 답변 엔진 파서는 노드를 따라가지
+// 않고 Article 안의 author.name만 읽으므로, @id를 유지한 채 이름·URL을 인라인으로 함께 둔다.
+export const AUTHOR_REF = {
+  '@type': 'Person',
+  '@id': PERSON_ID,
+  name: AUTHOR_NAME,
+  url: `${SITE_URL}/en/about/`,
+} as const
+
+export const PUBLISHER_REF = {
+  '@type': 'Organization',
+  '@id': ORG_ID,
+  name: PUBLISHER_NAME,
+  url: `${SITE_URL}/`,
+  logo: { '@type': 'ImageObject', url: `${SITE_URL}/icon-512.png`, width: 512, height: 512 },
+} as const
+
 /**
  * JSON-LD를 <script>에 안전하게 넣기 위한 직렬화.
  *

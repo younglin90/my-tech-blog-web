@@ -6,7 +6,7 @@ import { listAllSeries, getSeries } from '@/lib/series'
 import { seriesTitle, seriesDescription } from '@/lib/series-title'
 import { SeriesPostList } from '@/components/SeriesPostList'
 import { SITE_URL } from '@/lib/site'
-import { jsonLdHtml, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
+import { jsonLdHtml, WEBSITE_ID, AUTHOR_REF, PUBLISHER_REF } from '@/lib/jsonld'
 
 interface Props {
   params: Promise<{ locale: string; slug: string }>
@@ -85,8 +85,8 @@ export default async function SeriesPage({ params }: Props) {
     inLanguage: HREFLANG[loc],
     startDate: series.started,
     dateModified: series.updated,
-    author: { '@id': PERSON_ID },
-    publisher: { '@id': ORG_ID },
+    author: AUTHOR_REF,
+    publisher: PUBLISHER_REF,
     isPartOf: { '@id': WEBSITE_ID },
     hasPart: posts.map((p, idx) => ({
       '@type': 'TechArticle',

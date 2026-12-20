@@ -4,7 +4,7 @@ import type { Metadata } from 'next'
 import { LOCALES, isLocale, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
 import { ogFallbackImages } from '@/lib/og'
-import { jsonLdHtml, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
+import { jsonLdHtml, WEBSITE_ID, AUTHOR_REF, PUBLISHER_REF } from '@/lib/jsonld'
 import copy from './copy.json'
 import results from './results.json'
 
@@ -65,8 +65,8 @@ export default async function VerificationPage({ params }: Props) {
     inLanguage: HREFLANG[loc],
     isAccessibleForFree: true,
     license: 'https://creativecommons.org/licenses/by/4.0/',
-    creator: { '@id': PERSON_ID },
-    publisher: { '@id': ORG_ID },
+    creator: AUTHOR_REF,
+    publisher: PUBLISHER_REF,
     isPartOf: { '@id': WEBSITE_ID },
     dateModified: '2026-12-10',
     keywords: [

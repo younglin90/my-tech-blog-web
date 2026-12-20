@@ -9,6 +9,8 @@ import { dedupePostsForLocale } from '@/lib/post-index'
 import type { Metadata } from 'next'
 import { SITE_URL } from '@/lib/site'
 import { jsonLdHtml, PERSON_ID, WEBSITE_ID, slash } from '@/lib/jsonld'
+import { allPosts } from 'contentlayer/generated'
+import { visibleCalculators } from '@/lib/calculators'
 
 interface HomeProps {
   params: Promise<{ locale: string }>
@@ -23,10 +25,19 @@ export async function generateMetadata({ params }: HomeProps): Promise<Metadata>
   const loc: Locale = isLocale(locale) ? locale : 'en'
   const subtitle = t(loc, 'home.subtitle')
   const homeTitle = `${SITE_NAMES[loc]} — ${subtitle}`
+  // 부제(ko 23자)는 제목에 이미 들어간다. 설명에는 다루는 주제와 색인 대상 글·계산기 수를 담아
+  // SERP 스니펫과 AI 답변 엔진이 "이 사이트가 무엇을 얼마나 다루는지"를 한 문장으로 인용할 수 있게 한다.
+  const indexablePosts = allPosts.filter(
+    (p) => p.locale === loc && !p.draft && !(p.noindex || p.editorialOnly),
+  ).length
+  const description = t(loc, 'home.metaDescription', {
+    posts: String(indexablePosts),
+    tools: String(visibleCalculators().length),
+  })
   const url = `${SITE_URL}/${loc}/`
   return {
     title: { absolute: homeTitle },
-    description: subtitle,
+    description,
     alternates: {
       canonical: url,
       languages: hreflangAlternates(''),
@@ -38,13 +49,13 @@ export async function generateMetadata({ params }: HomeProps): Promise<Metadata>
       locale: OG_LOCALE[loc],
       alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       title: homeTitle,
-      description: subtitle,
-      images: [{ url: `${SITE_URL}/${loc}/opengraph-image`, width: 1200, height: 630, alt: homeTitle }],
+      description,
+      images: [{ url: `${SITE_URL}/${loc}/opengraph-image`, width: 1200, height: 630, type: 'image/png', alt: homeTitle }],
     },
     twitter: {
       card: 'summary_large_image',
       title: homeTitle,
-      description: subtitle,
+      description,
       images: [`${SITE_URL}/${loc}/opengraph-image`],
     },
   }

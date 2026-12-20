@@ -203,12 +203,15 @@ function AnchorLink({ id }: { id: string }) {
 }
 
 const components = {
+  // 페이지의 <h1>은 포스트 제목 하나뿐이어야 한다(page.tsx가 렌더). 본문에 `# 제목`이 있으면
+  // 예전에는 두 번째 <h1>이 생겨 문서 개요가 깨졌고(검색엔진·스크린리더·AI 요약기가 주제를 잘못 잡는다),
+  // 목차(h2/h3만 수집)에서도 빠졌다. 본문 최상위 헤딩은 h2로 내려 렌더한다.
   h1: ({ children, ...props }: any) => {
     const id = slugify(children)
     return (
-      <h1 id={id} className="group mt-2 scroll-m-20 text-4xl font-bold tracking-tight" style={displayStyle} {...props}>
+      <h2 id={id} className="group mt-10 scroll-m-20 border-b pb-2 text-3xl font-semibold tracking-tight first:mt-0" style={{ ...displayStyle, borderColor: 'var(--border)' }} {...props}>
         {children}<AnchorLink id={id} />
-      </h1>
+      </h2>
     )
   },
   h2: ({ children, ...props }: any) => {

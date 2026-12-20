@@ -10,7 +10,7 @@ import { ToolGuide, getToolGuideCopy } from '@/components/ToolGuide'
 import { ToolViewTracker } from '@/components/ToolViewTracker'
 import { CfdReviewCallout } from '@/components/CfdReviewCallout'
 import { SITE_URL } from '@/lib/site'
-import { jsonLdHtml, slash, PERSON_ID, ORG_ID, WEBSITE_ID } from '@/lib/jsonld'
+import { jsonLdHtml, slash, WEBSITE_ID, AUTHOR_REF, PUBLISHER_REF } from '@/lib/jsonld'
 import { getRelatedPostsForTool } from '@/lib/tool-post-links'
 
 const RELATED_ARTICLES_HEADING: Record<Locale, string> = {
@@ -107,7 +107,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       locale: OG_LOCALE[loc],
       alternateLocale: LOCALES.filter((l) => l !== loc).map((l) => OG_LOCALE[l]),
       type: 'website',
-      images: [{ url: ogImgUrl, width: 1200, height: 630, alt: title }],
+      images: [{ url: ogImgUrl, width: 1200, height: 630, type: 'image/png', alt: title }],
     },
     twitter: {
       card: 'summary_large_image',
@@ -174,8 +174,8 @@ export default async function CalculatorPage({ params }: Props) {
     ],
     image: `${SITE_URL}/${loc}/tools/${canonicalSlug}/opengraph-image`,
     isPartOf: { '@id': WEBSITE_ID },
-    publisher: { '@id': ORG_ID },
-    author: { '@id': PERSON_ID },
+    publisher: PUBLISHER_REF,
+    author: AUTHOR_REF,
   }
 
   // 화면에 실제로 렌더링되는 ToolFormula + ToolGuide(결과 읽는 법 · 적용 한계)와 1:1 일치하는 FAQ 스키마
