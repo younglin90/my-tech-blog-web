@@ -222,6 +222,8 @@ export const VIZ_COMPONENTS: Record<string, ComponentType> = {
   "ShearFaceStressLedgerLab": lazyViz(() => import("@/components/post-viz/2026-11-03-stress-divergence-variable-viscosity-laplacian/ShearFaceStressLedgerLab").then((m) => ({ default: m.ShearFaceStressLedgerLab }))),
   "ShearLockingBeamBench": lazyViz(() => import("@/components/post-viz/2026-08-12-mitc-shell-shear-locking/ShearLockingBeamBench").then((m) => ({ default: m.ShearLockingBeamBench }))),
   "ShellCostCrossoverDial": lazyViz(() => import("@/components/post-viz/2026-10-08-dem-sector-neighbor-search/ShellCostCrossoverDial").then((m) => ({ default: m.ShellCostCrossoverDial }))),
+  "ShockExpansionAlphaSweepRace": lazyViz(() => import("@/components/post-viz/2026-12-22-supersonic-flat-plate-shock-expansion-vs-ackeret/ShockExpansionAlphaSweepRace").then((m) => ({ default: m.ShockExpansionAlphaSweepRace }))),
+  "ShockExpansionPlateLab": lazyViz(() => import("@/components/post-viz/2026-12-22-supersonic-flat-plate-shock-expansion-vs-ackeret/ShockExpansionPlateLab").then((m) => ({ default: m.ShockExpansionPlateLab }))),
   "SkewGradientEnergyBasin": lazyViz(() => import("@/components/post-viz/2026-08-28-self-adjointness-galerkin-supg-peclet/SkewGradientEnergyBasin").then((m) => ({ default: m.SkewGradientEnergyBasin }))),
   "SmearedInterfaceSoundSpeedRace": lazyViz(() => import("@/components/post-viz/2026-08-01-acoustic-impedance-interface-two-phase/SmearedInterfaceSoundSpeedRace").then((m) => ({ default: m.SmearedInterfaceSoundSpeedRace }))),
   "SmoothingFactorScanRace": lazyViz(() => import("@/components/post-viz/2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow/SmoothingFactorScanRace").then((m) => ({ default: m.SmoothingFactorScanRace }))),
