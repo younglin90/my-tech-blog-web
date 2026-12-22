@@ -97,7 +97,7 @@ export function StrongPulseUpstreamLab() {
       />
       <Plot
         h={220}
-        title="Mach number of the shock that leaves the block"
+        title="Mach number of the shock that leaves the block (equal density)"
         x={{ min: 1, max: 10, label: 'initial pressure ratio p₄/p₁' }}
         y={{ min: 1, max: 2.2, label: 'shock Mach number' }}
         series={[

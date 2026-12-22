@@ -60,7 +60,7 @@ noindex만 붙이지 않고 페이지를 내린 이유: AdSense 심사는 사이
 | `2026-06-16-surface-tension-contact-angle-csf` | Jurin 높이는 중심이 아니라 평균 높이. 중심과의 차이는 반경 1 mm 2.2%, 5 mm 58% |
 | `2026-06-23-reynolds-analogy-friction-heat` | Prandtl 수 영향은 Colburn 보정으로 2% 이내, 압력 구배 영향은 보정되지 않고 박리 직전 13.5배 |
 | `2026-07-20-lbm-bounce-back-zou-he-boundary-conditions` | 정정: "full-way의 벽은 절점 위, 1차 정확도"는 틀림. 두 방식의 벽 위치가 같고 BGK에서는 완화시간에 따라 움직임 |
-| `2026-07-24-euler-characteristics-sound-waves` | 정정: 초음속이 상류로 못 보내는 것은 약한 신호뿐. 마하 1.2에서 압력비 2.053을 넘으면 충격파가 거슬러 올라감 |
+| `2026-07-24-euler-characteristics-sound-waves` | 정정: 초음속이 상류로 못 보내는 것은 약한 신호뿐. 마하 1.2에서 충격파 앞뒤 압력비 1.513(양쪽 밀도가 같은 초기 압력비로는 2.053)을 넘으면 거슬러 올라감 |
 | `2026-07-27-lbm-forcing-term-guo-shan-chen-edm` | 정정: 방식 간 차이는 uF가 아니라 F의 제곱. 채널 유동으로는 구별되지 않고 정지한 유체에서 드러남 |
 | `2026-08-11-newton-vortex-and-viscous-decay` | 정정: 그림이 자유 와류를 뉴턴의 답으로 표시한 것을 고침(뉴턴은 주기가 거리에 비례). 원통이 돌기 시작한 뒤의 과정을 해석해와 비교 |
 | `2026-08-20-franklin-stove-stack-effect-draft` | 질량 유량은 바깥 절대온도의 두 배에서 최대. 연기를 내려보내는 구조의 시동 통풍은 0.15~0.74 Pa |
