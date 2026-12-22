@@ -11,8 +11,9 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 //   viscous force   nu (v_rr + v_r/r - v/r^2)    ~  (n^2-1) r^(-n-2)
 //
 // The stress vanishes only at n = -1 (rigid rotation). The net force vanishes
-// at n = -1 AND at n = +1 -- the free vortex, which is the steady state Newton
-// derived for a cylinder spinning in an unbounded viscous fluid.
+// at n = -1 AND at n = +1 -- the free vortex, the steady state around a cylinder
+// spinning in an unbounded viscous fluid. Newton balanced forces, not torques,
+// and found T ~ r for the cylinder, i.e. n = 0.
 //
 // Kepler's third law needs T ~ r^3/2, i.e. n = 1/2. At n = 1/2 neither the
 // stress nor the force is zero, so Descartes' planetary vortex is not a steady
@@ -39,7 +40,8 @@ const DOTS = 9 // markers per ring, laid out on one straight spoke at t = 0
 const PRESETS = [
   { label: 'rigid  n=-1', n: -1 },
   { label: 'Kepler  n=0.5', n: 0.5 },
-  { label: 'Newton  n=1', n: 1 },
+  { label: 'Newton 1687  n=0', n: 0 },
+  { label: 'free vortex  n=1', n: 1 },
 ]
 
 export function VortexExponentKeplerDial() {
@@ -207,6 +209,9 @@ export function VortexExponentKeplerDial() {
       } else if (Math.abs(e + 1) < 0.02) {
         verdict = 'rigid rotation: no shear at all, the fluid turns as a solid'
         vcol = '#34d399'
+      } else if (Math.abs(e) < 0.02) {
+        verdict = "Newton's cylinder, T ~ r: the torque does not balance"
+        vcol = '#fbbf24'
       } else if (Math.abs(e - 0.5) < 0.03) {
         verdict = "Kepler's exponent -- and both diagnostics are nonzero"
         vcol = '#fbbf24'
@@ -281,7 +286,7 @@ export function VortexExponentKeplerDial() {
 
       <div style={{ ...row, color: '#64748b', fontSize: 12 }}>
         Slide to n = -1: the spoke stays straight and both bars go green &mdash; rigid rotation. Slide to n = 1: the spoke
-        winds up hard, the stress bar is red, but the force bar is green. That is the free vortex. Now stop at n = 0.5, the
+        winds up hard, the stress bar is red, but the force bar is green. That is the free vortex. At n = 0 the period grows as r, which is what Newton found. Now stop at n = 0.5, the
         only exponent that reproduces Kepler&rsquo;s 3/2 slope on the plot &mdash; both bars are red there, so no viscous
         fluid can hold that profile without something driving it.
       </div>

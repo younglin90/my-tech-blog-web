@@ -1,30 +1,156 @@
 ---
-title: "Continuous collision detection: why contact between samples matters"
+title: "Where continuous collision detection misses contact: segment tips and the end of the time step"
 date: 2026-06-08
-updated: 2026-12-09
-description: "Continuous collision detection considers geometric contact between sampled times."
-takeaway: "Nonoverlap at the endpoints does not establish absence of contact between them."
+updated: 2026-12-22
+description: "12000 contacts with known answers test three methods. The quadratic formula misses 6.4% of contacts at a segment tip and 10.9% at the end of the step."
+takeaway: "The quadratic formula finds every contact in the interior. When contact falls exactly on a segment tip or on the end of the time step, one rounding error is enough to lose it."
 tags: ["Collision-Detection", "Computational-Geometry", "FSI", "Root-Finding", "Interval-Arithmetic"]
 draft: false
 locale: en
 slug: 2026-06-08-continuous-collision-detection-inclusion-bisection
 ---
 
+import { ContactBoxRefinement } from '@/components/post-viz/2026-06-08-continuous-collision-detection-inclusion-bisection/ContactBoxRefinement'
 import { MovingPointSegmentCCD2D } from '@/components/post-viz/2026-06-08-continuous-collision-detection-inclusion-bisection/MovingPointSegmentCCD2D'
 
-Discrete and continuous collision detection differ in their treatment of time. Looking only at positions at sampled instants can leave contact within an interval unobserved. Continuous collision detection (CCD) addresses this limitation of temporal sampling.
-
-## Evidence and guarantees
-
-An algorithmic guarantee of geometric nonintersection depends on its mathematical assumptions, boundary cases and numerical arithmetic. The previous version claimed that a single example established no missed contacts even in floating point. That claim lacked sufficient validation; the numerical table and implementation are withdrawn. The illustration below is conceptual, not a model of physical collision or material failure.
+A moving point passes through a moving segment within one time step. At the first and the last instant the two are apart. Continuous collision detection (CCD) looks at what happens in between.
 
 <MovingPointSegmentCCD2D />
 
-## Related reading
+If positions change linearly in time, the 2D problem reduces to one quadratic equation for the time $t$. The quadratic formula seems sufficient. This post counts where that implementation loses contacts.
 
-- [FDM / FEM / FVM](/en/posts/fdm-fem-fvm/)
-- [Delaunay](/en/posts/2026-05-27-delaunay-bowyer-watson-empty-circumcircle/)
+## Choose the answer first, then build the problem
 
-## Three samples of a graph: two counterexamples
+To count misses, the true answer must be known. The script picks a contact time and a position on the segment, then builds a motion that passes through that contact. All coordinates are chosen to be exact in binary, and exact fractions confirm that the contact holds. Only confirmed problems are used.
 
-Instead of a geometric model, evaluate the scalar function $g(t)=(t-0.5)^2-0.04$ on $0\le t\le 1$. Both ends give 0.21; the midpoint gives -0.04. Two end samples cannot establish positivity over the interval. Remove the constant term, using $g(t)=(t-0.5)^2$: the ends give 0.25 and the midpoint is exactly zero, with no change of sign. These graphs distinguish adding samples from establishing a mathematical guarantee for every point. They are not an implementation or verification of a physical contact algorithm.
+There are three kinds of contact: in the interior of both time and segment, at a segment tip, and at the end of the time step. Each kind has 4000 problems.
+
+Three methods are compared.
+
+- **Endpoint test:** check only whether the point lies on the segment at the first or last instant.
+- **Quadratic formula:** solve for $t$, then test $0\le t\le 1$ and $0\le s\le 1$, where $s$ is the position along the segment.
+- **Inclusion test:** halve the $(t, s)$ rectangle and drop only boxes that cannot contain a contact.
+
+```python
+import math, random
+from fractions import Fraction as F
+
+def coeffs(a0, b0, p0, a1, b1, p1):
+    """times when p lies on the line ab: c2 t^2 + c1 t + c0 = 0"""
+    ex, ey = b0[0]-a0[0], b0[1]-a0[1]
+    fx, fy = (b1[0]-a1[0])-ex, (b1[1]-a1[1])-ey
+    gx, gy = p0[0]-a0[0], p0[1]-a0[1]
+    hx, hy = (p1[0]-a1[0])-gx, (p1[1]-a1[1])-gy
+    return ex*gy-ey*gx, ex*hy+fx*gy-ey*hx-fy*gx, fx*hy-fy*hx
+
+def float_roots(q):
+    """solve for t, then test 0<=t<=1 and 0<=s<=1"""
+    c0, c1, c2 = coeffs(*q)
+    if c2 == 0:
+        ts = [] if c1 == 0 else [-c0/c1]
+    else:
+        D = c1*c1-4*c2*c0
+        ts = [] if D < 0 else [(-c1-math.sqrt(D))/(2*c2), (-c1+math.sqrt(D))/(2*c2)]
+    for t in ts:
+        if 0 <= t <= 1:
+            a, b, p = [(u[0]+t*(v[0]-u[0]), u[1]+t*(v[1]-u[1])) for u, v in zip(q[:3], q[3:])]
+            e = (b[0]-a[0], b[1]-a[1]); g = (p[0]-a[0], p[1]-a[1])
+            s = (e[0]*g[0]+e[1]*g[1])/(e[0]**2+e[1]**2)
+            if 0 <= s <= 1:
+                return True
+    return False
+
+def inclusion(q, tol=1e-6):
+    """halve (t, s) boxes; never drop a box that may contain the origin"""
+    a0, b0, p0, a1, b1, p1 = q
+    def corner(t, s):                         # p - ((1-s)a + s b) at a corner
+        return [(p0[k]+t*(p1[k]-p0[k])) - (1-s)*(a0[k]+t*(a1[k]-a0[k])) - s*(b0[k]+t*(b1[k]-b0[k])) for k in (0, 1)]
+    err = 64*2.0**-53*max(1.0, max(abs(c) for v in q for c in v))   # rounding margin
+    stack = [(0.0, 1.0, 0.0, 1.0)]
+    while stack:
+        t0, t1, s0, s1 = stack.pop()
+        c = [corner(t, s) for t in (t0, t1) for s in (s0, s1)]
+        lo = [min(v[k] for v in c)-err for k in (0, 1)]
+        hi = [max(v[k] for v in c)+err for k in (0, 1)]
+        if lo[0] > 0 or hi[0] < 0 or lo[1] > 0 or hi[1] < 0:
+            continue                          # the hull certainly misses the origin
+        if max(hi[0]-lo[0], hi[1]-lo[1]) < tol or max(t1-t0, s1-s0) < 1e-12:
+            return True
+        if t1-t0 >= s1-s0:
+            m = (t0+t1)/2; stack += [(m, t1, s0, s1), (t0, m, s0, s1)]
+        else:
+            m = (s0+s1)/2; stack += [(t0, t1, m, s1), (t0, t1, s0, m)]
+    return False
+
+def endpoints_only(q, thick=1e-9):
+    """discrete test: is p on the segment at the first or last instant"""
+    for a, b, p in (q[:3], q[3:]):
+        e = (b[0]-a[0], b[1]-a[1]); L2 = e[0]**2+e[1]**2
+        s = min(1, max(0, ((p[0]-a[0])*e[0]+(p[1]-a[1])*e[1])/L2))
+        if math.hypot(p[0]-a[0]-s*e[0], p[1]-a[1]-s*e[1]) <= thick:
+            return True
+    return False
+
+random.seed(1)
+def hit(kind):
+    """choose contact time and position first, then build the motion around them"""
+    r = lambda: random.randint(-2**20, 2**20)/2**20
+    while True:
+        a0, b0, a1, b1 = [(r(), r()) for _ in range(4)]
+        t = 1.0 if kind == "end" else 0.5
+        s = 1.0 if kind == "tip" else random.randint(1, 7)/8
+        c = [(1-s)*((1-t)*a0[k]+t*a1[k]) + s*((1-t)*b0[k]+t*b1[k]) for k in (0, 1)]
+        d = (r()/4, r()/4)
+        p0 = (c[0]-t*d[0], c[1]-t*d[1]); p1 = (c[0]+(1-t)*d[0], c[1]+(1-t)*d[1])
+        q = (a0, b0, p0, a1, b1, p1)
+        fq = [tuple(F(x) for x in v) for v in q]        # confirm the contact in exact fractions
+        T, S = F(t), F(s)
+        ok = all((1-T)*fq[2][k]+T*fq[5][k] == (1-S)*((1-T)*fq[0][k]+T*fq[3][k]) + S*((1-T)*fq[1][k]+T*fq[4][k]) for k in (0, 1))
+        if ok:
+            return q
+
+N = 4000
+print("contact case        endpoints  float roots  inclusion   (missed of 4000)")
+for kind in ("middle", "tip", "end"):
+    Q = [hit(kind) for _ in range(N)]
+    print(f"{kind:18s} {sum(not endpoints_only(q) for q in Q):9d} {sum(not float_roots(q) for q in Q):12d} {sum(not inclusion(q) for q in Q):10d}")
+```
+
+```text
+contact case        endpoints  float roots  inclusion   (missed of 4000)
+middle                  4000            0          0
+tip                     4000          255          0
+end                        0          437          0
+```
+
+## All 692 misses lie on a boundary
+
+For interior contacts, the quadratic formula finds all 4000. It misses 255 (6.4%) at a segment tip and 437 (10.9%) at the end of the step.
+
+The cause is rounding. If the true answer is $s=1$ and the computed value is 1.0000000000000002, the test $s\le 1$ rejects it. The formula is right, but an answer on the boundary has no margin. The same point explains why the endpoint test finds every contact at the end of the step: that code includes a thickness of $10^{-9}$.
+
+Boundary contacts are not rare. When a point hits a vertex of a surface made of connected segments, the contact is a tip contact for both neighbours. If both tests fail, the point goes through.
+
+Such misses have been reported for real CCD codes. Wang and co-authors compared several implementations on a large benchmark. In their table a floating-point root finder (FPRF) misses 5184 vertex-face and 2317 edge-edge collisions. Their inclusion-based method misses none.
+
+## Make it hard to discard a box
+
+The inclusion test changes the question. Instead of asking where the root is, it asks whether a box certainly contains no root. The gap vector between point and segment is linear in $t$ and in $s$ separately, so every value inside a box lies in the convex hull of the four corner values. If the bounding rectangle of that hull misses the origin, the box can go.
+
+<ContactBoxRefinement />
+
+Move the contact time or position to 1 and the remaining boxes sit on an edge of the rectangle. Boxes on the edge are treated like any other, so the boundary is not a special case.
+
+Rounding is handled by `err`. A box is dropped only if it misses the origin by more than this margin. The value was chosen generously for the number of operations in this example. It is not the filter from the paper.
+
+## The price is false alarms
+
+The method reports contact when it cannot discard a box that has shrunk to `tol`. A point that passes within about $10^{-6}$ of the segment can therefore count as a hit. For preventing penetration this is safer than a miss. For counting contacts it is a problem.
+
+The test covers a point and a segment in 2D and does not count false alarms. In 3D the equation is cubic and the boxes have three variables. Zero misses is the result for these 12000 problems, not a proof.
+
+Other cases where floating-point decisions affect geometric algorithms are the [empty circumcircle test in Delaunay triangulation](/en/posts/2026-05-27-delaunay-bowyer-watson-empty-circumcircle/) and [boundary recovery in constrained Delaunay meshes](/en/posts/2026-07-29-constrained-delaunay-steiner-boundary-recovery/).
+
+## Source
+
+- [B. Wang et al., A Large Scale Benchmark and an Inclusion-Based Algorithm for Continuous Collision Detection, arXiv:2009.13349](https://arxiv.org/abs/2009.13349)

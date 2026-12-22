@@ -13,8 +13,8 @@ import { useEffect, useRef, useState } from 'react'
 // background flow u0, i.e. the Mach number M = u0/c0. Watch the LEFT-going sound:
 // while M < 1 it really moves upstream (left of the source); the moment M crosses
 // 1 its speed u0 - c0 turns positive and the whole trio drifts downstream — the
-// source can no longer send any signal upstream. That is the physical meaning of
-// "supersonic".
+// source can no longer send a weak signal upstream. Strong pressure jumps start
+// shocks that run faster than sound; StrongPulseUpstreamLab shows those.
 
 export function AcousticPulseSplit1D() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -127,7 +127,7 @@ export function AcousticPulseSplit1D() {
       ctx.font = 'bold 12px system-ui, sans-serif'
       ctx.fillStyle = sup ? 'rgba(255,140,120,0.95)' : 'rgba(120,220,160,0.95)'
       ctx.fillText(
-        `M = ${u0.toFixed(2)}  →  ${sup ? '超音速: no upstream signal' : 'subsonic: reaches upstream'}`,
+        `M = ${u0.toFixed(2)}  →  ${sup ? 'supersonic: weak signals all go downstream' : 'subsonic: reaches upstream'}`,
         14,
         22,
       )
@@ -182,8 +182,8 @@ export function AcousticPulseSplit1D() {
       </div>
       <p style={{ fontSize: 12, color: '#8a93a0', margin: '8px 2px 0' }}>
         The blue tint marks the upstream region the left-going sound has reached. Push u&#8320; past 1 and the blue tint
-        vanishes: the C&#8722; signal now has a positive speed, so every signal runs downstream and the source can no
-        longer talk to what lies upstream.
+        vanishes: the C&#8722; signal now has a positive speed. This figure is for weak signals only. A strong pressure jump
+        starts a shock that is faster than sound.
       </p>
     </div>
   )

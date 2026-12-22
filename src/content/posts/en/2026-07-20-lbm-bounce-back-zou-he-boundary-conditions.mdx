@@ -1,67 +1,131 @@
 ---
-title: "Wall location in lattice Boltzmann boundaries"
+title: "Is a bounce-back wall really half a cell away? Measuring how it moves with τ"
 date: 2026-07-20
-updated: 2026-12-09
-description: "Wall location, population reconstruction and the macroscopic boundary condition are separate concepts."
-takeaway: "Couette flow is an ideal reference, not proof that a particular boundary treatment is accurate for every geometry."
-tags: ["LBM", "Boundary-Conditions", "Bounce-Back", "Zou-He", "Couette"]
+updated: 2026-12-22
+description: "The wall position measured in a D2Q9 channel. Full-way and half-way bounce-back put the wall in the same place, and with BGK it moves from 0.475 to 0.768 cells as τ changes."
+takeaway: "Full-way and half-way bounce-back give the same steady wall position. With BGK the wall moves with τ. TRT with Λ=3/16 keeps it at exactly half a cell."
+tags: ["LBM", "Boundary-Conditions", "Bounce-Back", "Zou-He", "Poiseuille"]
 locale: en
 slug: lbm-bounce-back-zou-he-boundary-conditions
 draft: false
 ---
 
-import { BounceBackStencil } from '@/components/post-viz/2026-07-20-lbm-bounce-back-zou-he-boundary-conditions/BounceBackStencil'
+import { WallPositionLab } from '@/components/post-viz/2026-07-20-lbm-bounce-back-zou-he-boundary-conditions/WallPositionLab'
 
-Wall location, population reconstruction and the macroscopic boundary condition are separate concepts. Couette flow is an ideal reference, not proof that a particular boundary treatment is accurate for every geometry.
+In a lattice Boltzmann simulation, is the channel height the number of fluid nodes, one less, or one more? It depends on where the wall is. A common summary says that half-way bounce-back puts the wall half a cell outside and full-way puts it on the solid node. An earlier version of this post said the same. Measured directly, the second half is wrong and the first half needs a condition.
 
-<BounceBackStencil />
+## How to measure it
 
-## The distributions go missing at the wall
+A channel driven by a constant body force develops a parabola. Fit a parabola to the nodal velocities and find where it reaches zero. That is the wall the fluid feels. No wall position is assumed.
 
-A step splits into collision and streaming. Streaming pushes each $f_i$ one cell along its velocity $\mathbf{e}_i$. Interior nodes are fine. They have neighbors on every side, so every incoming distribution arrives.
+Two wall treatments are compared.
 
-A node against the wall is different. There is no fluid node beyond the wall. The distributions that should have come from that side have no source. On a D2Q9 (nine-velocity, 2D) lattice, a bottom-wall node is left with three upward directions $f_2, f_5, f_6$ empty after streaming.
+- **Half-way:** populations heading for the wall come back within the same step.
+- **Full-way:** an extra row of solid nodes receives the populations, reverses them and sends them back in the next step.
 
-What you fill those three with defines the physics of the wall. Leave them, and the fluid leaks through as if the wall were not there.
+Collisions use BGK and TRT. TRT relaxes the even and odd parts of the populations separately, and the combination $\Lambda = (\tau-\tfrac12)(\tau^- -\tfrac12)$ can be chosen freely.
 
-## Bounce it back to make no-slip
+```python
+import numpy as np
 
-The simplest answer is bounce-back. A distribution that hits the wall returns the way it came, flipped to the opposite direction.
+E = np.array([[0,0],[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]])
+W = np.array([4/9] + [1/9]*4 + [1/36]*4)[:, None]
+OPP = np.array([0, 3, 4, 1, 2, 7, 8, 5, 6])
+
+def poiseuille(n, tau, wall, magic=None, u0=0.01):
+    """n fluid nodes; returns steady u_x and the distance to the zero of the parabola"""
+    nu = (tau - 0.5)/3
+    F = 8*nu*u0/n**2
+    m = n + 2 if wall == "full" else n                 # full-way adds one row of solid nodes per wall
+    f = np.repeat(W, m, axis=1)
+    wp = 1/tau
+    wm = wp if magic is None else 1/(magic/(tau - 0.5) + 0.5)   # odd relaxation rate of TRT
+    inside = slice(1, -1) if wall == "full" else slice(None)
+    for _ in range(int(30*n**2/nu/10) + 2000):
+        j = E.T @ f; u = j.copy(); u[0] += F/2
+        cu = E @ u
+        fe = W*(f.sum(0) + 3*cu + 4.5*cu**2 - 1.5*(u**2).sum(0))   # incompressible form
+        d = f - fe; dp, dm = (d + d[OPP])/2, (d - d[OPP])/2
+        S = 3*W*E[:, :1]*F                             # only the first moment matters in this flow
+        out = f - wp*dp - wm*dm + (1 - wm/2)*S
+        if wall == "full":
+            out[:, 0], out[:, -1] = f[OPP, 0], f[OPP, -1]   # solid nodes: reverse instead of collide
+        f = np.array([np.roll(out[q], E[q, 1]) for q in range(9)])
+        if wall == "half":
+            for q in (2, 5, 6): f[q, 0] = out[OPP[q], 0]
+            for q in (4, 7, 8): f[q, -1] = out[OPP[q], -1]
+    ux = ((E.T @ f)[0] + F/2)[inside]
+    y = np.arange(n) - (n - 1)/2
+    c2, _, c0 = np.polyfit(y, ux, 2)
+    return ux, y, np.sqrt(-c0/c2) - (n - 1)/2          # distance from the first fluid node to the wall
+
+if __name__ == "__main__":
+    print("distance from first fluid node to the wall (lattice units), n=10")
+    print(" tau    half-way  full-way  TRT 3/16   formula")
+    for tau in (0.55, 0.6, 0.8, 0.933, 1.0, 1.5, 2.0):
+        a = [poiseuille(10, tau, "half")[2], poiseuille(10, tau, "full")[2], poiseuille(10, tau, "half", 3/16)[2]]
+        pred = np.sqrt(25 + (16*(tau-.5)**2 - 3)/12) - 4.5   # u_slip = u0 (16 (tau-1/2)^2 - 3)/3 / n^2
+        print(f"{tau:5.3f}   {a[0]:.4f}    {a[1]:.4f}    {a[2]:.4f}    {pred:.4f}")
+    print("max error of u / u0 at tau=1.5")
+    print("  n    wall at half cell   order   wall at the wall node   order")
+    prev = None
+    for n in (8, 16, 32):
+        ux, y, _ = poiseuille(n, 1.5, "full")
+        e1 = abs(ux/0.01 - (1 - (2*y/n)**2)).max()
+        H = n + 1                                      # height measured between the solid nodes
+        e2 = abs(ux/0.01 - (H/n)**2*(1 - (2*y/H)**2)).max()
+        o = ["", ""] if prev is None else [f"{np.log2(p/q):.2f}" for p, q in zip(prev, (e1, e2))]
+        print(f"{n:3d}    {e1:.5f}            {o[0]:>5s}    {e2:.5f}                {o[1]:>5s}")
+        prev = (e1, e2)
+```
+
+```text
+distance from first fluid node to the wall (lattice units), n=10
+ tau    half-way  full-way  TRT 3/16   formula
+0.550   0.4753    0.4753    0.5000    0.4753
+0.600   0.4763    0.4763    0.5000    0.4763
+0.800   0.4870    0.4870    0.5000    0.4870
+0.933   0.5000    0.5000    0.5000    0.5000
+1.000   0.5083    0.5083    0.5000    0.5083
+1.500   0.6072    0.6072    0.5000    0.6072
+2.000   0.7678    0.7678    0.5000    0.7678
+max error of u / u0 at tau=1.5
+  n    wall at half cell   order   wall at the wall node   order
+  8    0.06771                     0.19792                     
+ 16    0.01693             2.00    0.11198                 0.82
+ 32    0.00423             2.00    0.05924                 0.92
+```
+
+## The full-way wall is also near half a cell
+
+In the first table, the half-way and full-way columns agree to four decimals. In full-way bounce-back a population leaves the fluid, spends one step at the solid node and returns. It comes back one step later, and in steady state that delay leaves no trace. In both cases the wall lies between the fluid node and the solid node.
+
+The second table shows why full-way has a reputation for first-order accuracy. If the height is measured between the solid nodes, the error falls at first order (0.82, 0.92). The same simulation compared with a wall at half a cell is second order (2.00). The first-order error comes from the **height used in the comparison**, not from the simulation.
+
+## Half a cell only at one τ
+
+Read the BGK columns downwards and the wall moves: 0.475 cells at $\tau=0.55$ and 0.768 at $\tau=2$. At the half-cell position the fluid slips. The slip follows
 
 $$
-f_{\bar{i}}(\mathbf{x}_b,\, t+1) = f_i^{*}(\mathbf{x}_b,\, t)
+\frac{u_{\mathrm{slip}}}{u_0} = \frac{16\,(\tau-\tfrac12)^2 - 3}{3\,n^2}
 $$
 
-Here $f_i^{*}$ is the post-collision value and $\bar{i}$ is the opposite direction with $\mathbf{e}_{\bar{i}} = -\mathbf{e}_i$. The incoming momentum is sent straight back at full magnitude. The net velocity at the wall becomes zero. That is a stationary no-slip wall.
+Here $u_0$ is the theoretical centre velocity and $n$ the number of fluid nodes. The `formula` column is the wall position from this expression and matches to four decimals at every $\tau$. The slip formula for half-way bounce-back in the paper of Zou and He becomes the same expression once the velocity includes half a step of the body force.
 
-A flat bottom wall leaves three unknowns, $f_2, f_5, f_6$. A corner leaves more. The count, split by face and corner, is in [populations a boundary node loses](/en/posts/2026-08-24-lbm-boundary-node-unknown-pdf-framework/).
+At $\tau = \tfrac12 + \sqrt{3}/4 \approx 0.933$ the numerator vanishes and the wall sits at exactly half a cell. TRT with $\Lambda = 3/16$ gives 0.5000 for every $\tau$.
 
-## The wall is half a cell off
+<WallPositionLab />
 
-This is the crux. Bounce-back comes in two flavors.
+With more nodes, the slip falls as $1/n^2$ and the curve approaches the half-cell line. On fine grids the effect is hard to notice. It matters in porous media and narrow gaps that have only a few nodes across. There, changing $\tau$ changes the width of the gap as well as the viscosity.
 
-Full-way flips every direction at the wall node over one step. The wall lands right on the node. It is easy to code but only first-order accurate in space.
+## Which height to use
 
-Half-way reflects during streaming, at the fluid node. The bounce happens between two nodes. So the wall stands exactly half a cell outside the last fluid node — and it is second-order accurate.
+- For both treatments the channel height is the number of fluid nodes $n$. Do not count the solid nodes of full-way bounce-back and use $n+1$.
+- With BGK and few nodes across a gap, keep $\tau$ near 0.933 or estimate the slip from the formula.
+- If $\tau$ must vary, TRT with $\Lambda=3/16$ fixes the wall in this flow.
 
-That half cell is the practical trap. If you use half-way but count the channel height as the number of nodes minus one, $n_y-1$, the effective height is wrong. Poiseuille peak velocity comes out a few percent off. It is easy to mistake this for an error that shrinks under refinement, but it is a systematic error from miscounting the wall position.
+These results hold for flat walls aligned with the grid, in steady state. On inclined or curved walls the surface cuts each link at a different point, so the conclusion does not carry over. In unsteady flow the one-step delay of full-way bounce-back remains. Wall links on curved surfaces are covered in [STL voxelization and boundary links](/en/posts/2026-09-07-stl-voxelization-lbm-boundary-links/), and the reason to separate relaxation rates in the [MRT comparison](/en/posts/2026-06-26-mrt-lbm-moment-space-collision/). The body force here uses the Guo scheme from the [forcing-term comparison](/en/posts/2026-07-27-lbm-forcing-term-guo-shan-chen-edm/).
 
-In half-way, the walls sit at $y = -1/2$ and $y = n_y - 1/2$. The effective channel height is $H = n_y$. The Couette solution is:
+## Source
 
-$$
-u_x(j) = U \, \frac{j + 1/2}{n_y}
-$$
-
-where $j$ is the node index and $U$ is the top-wall speed. The $1/2$ in $j+1/2$ is the fingerprint of the half-cell offset.
-
-## Scope and interpretation
-
-The numerical output in the previous version has not been independently reproduced. The illustration is a conceptual aid, not experimental evidence or a verified engineering result.
-
-Background reference from the original article: Zou and He, boundary conditions for lattice Boltzmann models.
-
-Related notes: [Streamlines and pathlines](/en/posts/2026-05-28-streamline-pathline-streakline-material-derivative/), [Surface waves](/en/posts/2026-07-21-water-wave-dispersion-phase-group-velocity/).
-
-## Four marks on a ruler and four intervals have different spans
-
-Divide an 8 cm strip of paper into four intervals of 2 cm and mark the center of each. The ruler positions read 1, 3, 5, and 7 cm. The distance between the first and last mark is 6 cm, while the whole strip is 8 cm long. A record of marked positions should say separately whether the ends lie on the marks or outside them. This everyday arithmetic compares 7-1 with 4×2. No physical boundary condition or fluid model is used in the example.
+- [Q. Zou, X. He, On pressure and velocity flow boundary conditions and bounceback for the lattice Boltzmann BGK model, arXiv:comp-gas/9611001](https://arxiv.org/abs/comp-gas/9611001)

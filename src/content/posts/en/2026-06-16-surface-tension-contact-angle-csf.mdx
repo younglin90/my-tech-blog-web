@@ -1,63 +1,112 @@
 ---
-title: "Surface Tension, Contact Angle and Capillary Rise"
+title: "How wide can a tube be before the capillary-rise formula fails? A Young–Laplace check"
 date: 2026-06-16
-updated: 2026-12-09
-description: "Energy at an interface, equilibrium wetting and the distinction between a surface force and its numerical representation."
-takeaway: "Equilibrium geometry does not establish the accuracy of a CFD method."
+updated: 2026-12-22
+description: "The water surface in a glass tube, solved from the Young–Laplace equation and compared with Jurin's height: 2.2% apart at 1 mm radius, 8.9% at 2 mm, 58% at 5 mm."
+takeaway: "Jurin's height is the mean height of the raised water, not the height at the centre. In a tube of 1 mm radius the centre is 2.2% lower, and the gap grows with the radius."
 tags: ["Multiphase", "Surface-Tension", "Contact-Angle", "Capillarity", "Flow-Phenomena"]
 draft: false
 locale: en
 slug: surface-tension-contact-angle-csf
 ---
 
-import { ContactAngleWettingLab } from '@/components/post-viz/2026-06-16-surface-tension-contact-angle-csf/ContactAngleWettingLab'
-import { CapillaryRiseExplorer } from '@/components/post-viz/2026-06-16-surface-tension-contact-angle-csf/CapillaryRiseExplorer'
+import { MeniscusRiseLab } from '@/components/post-viz/2026-06-16-surface-tension-contact-angle-csf/MeniscusRiseLab'
 
-## Why a small drop tends to be round
-
-Surface tension is the reversible interfacial free-energy cost per unit increase in area at fixed thermodynamic conditions, also expressed as force per unit length. An isolated drop at equilibrium with negligible gravity tends toward a sphere because that shape minimizes area at fixed volume.
-
-A curved static interface supports a pressure difference. The Young–Laplace relation describes that difference in terms of interfacial tension and curvature; its sign depends on the choice of normal.
-
-## Wetting and the contact angle
-
-<ContactAngleWettingLab />
-
-At an ideal smooth, rigid and chemically uniform surface, the equilibrium contact angle is determined by the balance of three interfacial energies. The angle is measured through the liquid. Real surfaces exhibit roughness, contamination and contact-angle hysteresis: an advancing angle and a receding angle need not coincide.
-
-## Capillary rise
-
-<CapillaryRiseExplorer />
-
-In equilibrium in a vertical circular tube, the curved meniscus and hydrostatic pressure balance. The height can be positive or negative relative to the surrounding reservoir, depending on wetting. The familiar rise law assumes a static liquid, uniform tube and negligible density of the gas compared with the liquid.
-
-It does not describe transient motion, evaporation or the full mechanism of water transport in tall trees.
-
-## What CSF represents
-
-The continuum surface force concept represents an interfacial force as a distributed force in a finite region of the computational field. A surface delta distribution has units of inverse length, not a dimensionless value of one. Curvature and pressure balance require separate numerical assessment.
-
-The figures show equilibrium concepts; they are not CFD validation data, and no independent surface-force computation is reported here.
-
-## Reference
-
-- [J. U. Brackbill, D. B. Kothe, C. Zemach, A continuum method for modeling surface tension](https://doi.org/10.1016/0021-9991(92)90240-Y)
-
-## Related reading
-
-- [Surface-wave dispersion, phase velocity and group velocity](/en/posts/2026-07-21-water-wave-dispersion-phase-group-velocity/)
-- [Ideal gases and the van der Waals model: interpreting compressibility](/en/posts/2026-06-30-van-der-waals-real-gas/)
-
-## Static water rise in a glass tube: sensitivity to the equilibrium angle
-
-Consider a stationary column of water in a vertical glass tube of radius 1 mm. Keep gravity at 9.81 m/s² and the stated water properties fixed; vary only the equilibrium contact angle and evaluate the hydrostatic relation.
+Capillary rise is a common test for codes that model surface tension. The reference is usually Jurin's formula.
 
 $$
-h=\frac{2\gamma\cos\theta}{\rho g r},\qquad r=1\ \mathrm{mm},\quad \gamma=0.072\ \mathrm{N/m},\quad\rho=1000\ \mathrm{kg/m^3}.
+h_J = \frac{2\gamma\cos\theta}{\rho g a}
 $$
 
-$\theta$ (deg) | 0 | 30 | 60 | 90
---- | --- | --- | --- | ---
-$h$ (mm) | 14.679 | 12.712 | 7.339 | 0.000
+Here $\gamma$ is the surface tension, $\theta$ the contact angle and $a$ the tube radius. The formula assumes a narrow tube. If a simulation differs from it by 3%, is the code wrong or is the formula out of range? The answer needs the error of the formula at each radius.
 
-At 60° the predicted height is half the 0° result. At 90° this ideal height difference vanishes. The table compares static equilibria; it does not validate an interface numerical method, a measured glass contact angle, wetting history or the rise time.
+## Solving for the surface without assuming its shape
+
+On a surface at rest, the pressure jump from curvature balances the hydrostatic pressure of the raised column. With axial symmetry this gives
+
+$$
+\frac{d\phi}{ds} + \frac{\sin\phi}{r} = \frac{z}{\ell^2}, \qquad \ell = \sqrt{\frac{\gamma}{\rho g}}
+$$
+
+Here $\phi$ is the slope angle, $s$ the arc length from the centre and $z$ the height above the outer level. The capillary length $\ell$ is 2.73 mm for water at 20 °C. The script guesses the centre height, integrates outwards, and corrects the guess until the slope matches the contact angle at radius $a$.
+
+```python
+import numpy as np
+from scipy.integrate import solve_ivp
+from scipy.optimize import brentq
+
+gamma, rho, g = 0.0728, 998.2, 9.81          # water at 20 C
+L = np.sqrt(gamma / (rho * g))               # capillary length
+rad = np.radians
+
+def meniscus(h, phi_wall, a):
+    """axisymmetric Young-Laplace: start at centre height h, stop where the slope angle is phi_wall"""
+    def f(s, y):
+        r, z, phi, V = y
+        k = np.sin(phi) / r if r > 1e-9 else h / (2 * L**2)
+        return [np.cos(phi), np.sin(phi), (h + z) / L**2 - k, 2 * np.pi * r * (h + z) * np.cos(phi)]
+    ev = lambda s, y: y[2] - phi_wall
+    ev.terminal = True
+    sol = solve_ivp(f, [0, 60 * (a + L)], [0, 0, 0, 0], events=ev, rtol=1e-10, atol=1e-14, max_step=a / 50)
+    return sol.y[:, -1]
+
+def rise(a, theta):
+    pw = rad(90 - theta)
+    F = lambda lh: meniscus(np.exp(lh), pw, a)[0] - a
+    hj = 2 * L**2 * np.cos(rad(theta)) / a
+    lh = brentq(F, np.log(hj) - 1.5 * (a / L)**1.2 - 0.5, np.log(hj) + 0.05, xtol=1e-12)
+    r, z, _, V = meniscus(np.exp(lh), pw, a)
+    force = V * rho * g / (2 * np.pi * a * gamma * np.cos(rad(theta)))
+    return np.exp(lh), hj, force
+
+print(f"capillary length = {L*1e3:.3f} mm")
+print(" a[mm]  a/L    centre    Jurin    Jurin-a/3 [mm]   Jurin err%  corr. err%  weight/pull")
+for a in (0.1e-3, 0.5e-3, 1e-3, 2e-3, 3e-3, 5e-3):
+    h, hj, w = rise(a, 0.0)
+    print(f"{a*1e3:5.1f}  {a/L:.3f}  {h*1e3:8.3f} {hj*1e3:8.3f}  {(hj-a/3)*1e3:8.3f}   {100*(hj/h-1):9.2f}  {100*((hj-a/3)/h-1):9.2f}    {w:.6f}")
+```
+
+```text
+capillary length = 2.727 mm
+ a[mm]  a/L    centre    Jurin    Jurin-a/3 [mm]   Jurin err%  corr. err%  weight/pull
+  0.1  0.037   148.654  148.688   148.654        0.02      -0.00    1.000000
+  0.5  0.183    29.572   29.738    29.571        0.56      -0.00    1.000000
+  1.0  0.367    14.544   14.869    14.535        2.23      -0.06    1.000000
+  2.0  0.734     6.827    7.434     6.768        8.90      -0.87    1.000000
+  3.0  1.100     4.128    4.956     3.956       20.06      -4.16    1.000000
+  5.0  1.834     1.881    2.974     1.307       58.09     -30.51    1.000000
+```
+
+## 2% at 1 mm, 9% at 2 mm
+
+Jurin's value always exceeds the centre height: by 0.56% at 0.5 mm, 2.23% at 1 mm, 8.90% at 2 mm and 58% at 5 mm. In terms of $a/\ell$, the error is below 1% under 0.2 and passes 2% near 0.35.
+
+The table also tests a correction. If the surface in a narrow tube is a hemisphere, its centre lies $a/3$ below the mean. The estimate $h_J - a/3$ is off by 0.06% at 1 mm and stays within 1% at 2 mm. Beyond 3 mm the middle of the surface flattens and the hemisphere no longer applies. At 5 mm the corrected value is 30% off in the other direction.
+
+<MeniscusRiseLab />
+
+At 5 mm radius the surface bends only near the wall. A larger contact angle lowers both the rise and the curvature.
+
+## Why the last column is 1
+
+The last column divides the weight of the raised water by the upward pull along the wall, $2\pi a\gamma\cos\theta$. It is 1.000000 at every radius. The force balance is exact.
+
+Write the weight as $\rho g \pi a^2 \bar h$ and the mean height $\bar h$ is Jurin's height. The formula is therefore not wrong in a wide tube. It gives the **mean height**, not the height of the centre. The error comes from where the height is read.
+
+There are two sound ways to compare with a simulation.
+
+- If you read the centre height, compare it with a Young–Laplace solution like this one.
+- If you divide the liquid volume in the tube by its cross-section, compare directly with Jurin's formula, at any radius.
+
+The second comparison also works for interface models such as the continuum surface force (CSF). If the mean is right and the centre is wrong, look at the interface shape first. If the mean is wrong too, look at the contact angle or the size of the force.
+
+## Assumptions
+
+The water is at rest and the outer surface is wide. Air density is neglected, and the table uses a fully wetted wall ($\theta=0$). On real glass the contact angle depends on cleanliness and on whether the water was rising or falling. The time needed to rise is not part of this calculation.
+
+When the surface moves, the [capillary time step](/en/posts/2026-06-28-implicit-surface-tension-capillary-timestep/) becomes a separate concern. The same capillary length separates gravity waves from capillary waves in the [dispersion of water waves](/en/posts/2026-07-21-water-wave-dispersion-phase-group-velocity/).
+
+## Sources
+
+- [MIT OpenCourseWare 18.357, Lecture 8: Capillary Rise](https://ocw.mit.edu/courses/18-357-interfacial-phenomena-fall-2010/58223f940add94dffda4a4ae7dfccaa4_MIT18_357F10_Lecture8.pdf): Jurin's law and the assumption $a \ll \ell$
+- [J. U. Brackbill et al., A continuum method for modeling surface tension](https://doi.org/10.1016/0021-9991(92)90240-Y): the CSF model

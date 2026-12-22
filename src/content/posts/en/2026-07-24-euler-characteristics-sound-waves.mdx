@@ -1,100 +1,137 @@
 ---
-title: "Supersonic Flow Can't See Upstream — Characteristics and Sound Waves in the Euler Equations"
+title: "A pressure wave that climbs a Mach 1.2 stream: what characteristics leave out"
 date: 2026-07-24
-updated: 2026-10-19
-description: "Characteristic curves describe how disturbances travel in an idealized one-dimensional flow."
+updated: 2026-12-22
+description: "Weak signals cannot travel up a supersonic stream, but strong pressure jumps can. At Mach 1.2 the limit is a pressure ratio of 2.053."
 tags: ["Characteristics", "Compressible", "Euler-Equations", "Acoustics", "Riemann"]
 locale: en
 slug: euler-characteristics-sound-waves
-takeaway: "The signs of characteristic speeds refer to a specified reference frame and local flow state."
+takeaway: "A supersonic stream blocks weak signals only. At Mach 1.2, a pressure jump above a ratio of 2.053 starts a shock faster than sound that moves upstream."
 draft: false
 ---
 
 import { AcousticPulseSplit1D } from '@/components/post-viz/2026-07-24-euler-characteristics-sound-waves/AcousticPulseSplit1D'
-import { CharacteristicConeXT } from '@/components/post-viz/2026-07-24-euler-characteristics-sound-waves/CharacteristicConeXT'
+import { StrongPulseUpstreamLab } from '@/components/post-viz/2026-07-24-euler-characteristics-sound-waves/StrongPulseUpstreamLab'
 
-A sound pulse in moving air illustrates a difference between the speed of the medium and the speed of a disturbance relative to it.
+"In supersonic flow, nothing downstream can affect what is upstream." It is one of the first sentences in a course on compressible flow, and the earlier title of this post said much the same. Yet a bow shock stands ahead of a supersonic body, and a supersonic inlet with too much back pressure pushes its shock out of the mouth. Something did travel upstream.
 
-Set the Mach slider to 0.4 and the blue left-going wave reaches upstream of the source. Push it past 1 and that track leaves the picture.
+The sentence is not wrong. It is missing a condition.
+
+## Weak signals split into three
+
+Linearize the one-dimensional Euler equations around a uniform stream and three speeds appear.
+
+$$
+\lambda_- = u - c, \qquad \lambda_0 = u, \qquad \lambda_+ = u + c
+$$
+
+Here $u$ is the flow speed and $c$ the speed of sound. The outer two are sound waves and the middle one is a density difference that moves with the fluid. If $u>c$, all three are positive and no signal goes left.
 
 <AcousticPulseSplit1D />
 
-That is the moment the slope of the blue line changes sign. Watch whether all three signals run only to the right, and whether the left side goes empty.
+This result assumes a small disturbance. A large one changes the state of the fluid as it advances.
 
-## The compressible equations are signal propagation
+## The pressure ratio sets the speed of a strong jump
 
-One-dimensional inviscid compressible flow is written as three conservation laws.
+Raise the pressure to $p_4$ in a short section of a uniform stream. Its left edge acts like a shock tube. A shock enters the fluid on the left at speed $M_s c$ relative to that fluid. $M_s$ is always above 1 and grows with the ratio $p_4/p_1$. Seen from the ground, the front moves at $(M - M_s)\,c$. If $M_s$ exceeds the stream Mach number $M$, it moves upstream.
 
-$$
-\partial_t \rho + \partial_x(\rho u) = 0
-$$
+The script does two things. It first locates the three signals of a weak 0.1% disturbance. It then raises the pressure ratio from 1.1 to 10 and measures how far the front gets. The solver is MUSCL-Hancock with HLLC, and the shock Mach numbers come from the exact shock-tube relation.
 
-$$
-\partial_t(\rho u) + \partial_x(\rho u^2 + P) = 0
-$$
+```python
+import numpy as np
+from scipy.optimize import brentq
 
-$$
-\partial_t(\rho e_{\text{tot}}) + \partial_x\big[(\rho e_{\text{tot}} + P)\,u\big] = 0
-$$
+G = 1.4
 
-Here $\rho$ is density, $u$ is velocity, $P$ is pressure, and $e_{\text{tot}}$ is the total specific energy. On the surface these look like equations for a fluid that "flows." But the essence of these equations is not transport — it's signal propagation. All the dynamics of the flow decompose into a handful of signals, each running at a fixed speed. To see what those speeds are, we just need to linearize the equations for a moment.
+def hllc(L, R):                                 # HLLC flux from primitive variables (rho, u, p)
+    (rl, ul, pl), (rr, ur, pr) = L, R
+    cl, cr = np.sqrt(G*pl/rl), np.sqrt(G*pr/rr)
+    sl, sr = np.minimum(ul - cl, ur - cr), np.maximum(ul + cl, ur + cr)
+    sm = (pr - pl + rl*ul*(sl - ul) - rr*ur*(sr - ur))/(rl*(sl - ul) - rr*(sr - ur))
+    def side(r, u, p, s):
+        E = p/(G - 1) + r*u*u/2
+        U = np.array([r, r*u, E]); F = np.array([r*u, r*u*u + p, (E + p)*u])
+        a = r*(s - u)/(s - sm)
+        Us = np.array([a, a*sm, a*(E/r + (sm - u)*(sm + p/(r*(s - u))))])
+        return F, F + s*(Us - U)
+    Fl, Fls = side(rl, ul, pl, sl); Fr, Frs = side(rr, ur, pr, sr)
+    return np.where(sl >= 0, Fl, np.where(sm >= 0, Fls, np.where(sr >= 0, Frs, Fr)))
 
-## A small disturbance builds a wave equation
+def solve(M0, ratio, width, T, n=2000, x0=-3.0, x1=7.0):
+    """uniform stream (sound speed 1, Mach M0); pressure is ratio times higher in |x|<width"""
+    h = (x1 - x0)/n; x = x0 + (np.arange(n) + .5)*h
+    p0 = 1/G
+    r = np.ones(n); u = np.full(n, float(M0)); p = np.where(abs(x) < width, ratio*p0, p0)
+    U = np.array([r, r*u, p/(G - 1) + r*u*u/2]); t = 0; reach = 0.0
+    while t < T:
+        r, u, p = U[0], U[1]/U[0], (G - 1)*(U[2] - U[1]**2/U[0]/2)
+        dt = min(0.45*h/(abs(u) + np.sqrt(G*p/r)).max(), T - t)
+        V = np.array([r, u, p]); d = np.diff(V, axis=1)
+        s = np.where(d[:, 1:]*d[:, :-1] > 0, np.sign(d[:, 1:])*np.minimum(abs(d[:, 1:]), abs(d[:, :-1])), 0)
+        s = np.pad(s, ((0, 0), (1, 1)))
+        # MUSCL-Hancock predictor
+        Vt = np.array([-(u*s[0] + r*s[1]), -(u*s[1] + s[2]/r), -(u*s[2] + G*p*s[1])])*dt/h/2
+        L, R = V + Vt + s/2, V + Vt - s/2
+        F = hllc(L[:, :-1], R[:, 1:])
+        U[:, 1:-1] -= dt/h*np.diff(F, axis=1); t += dt
+        p = (G - 1)*(U[2] - U[1]**2/U[0]/2)
+        hit = np.where(p > p0*1.002)[0]
+        if len(hit): reach = min(reach, x[hit[0]] + width)
+    return x, U, reach
 
-Lay a very small disturbance on top of a background state $(\rho_0, u_0, P_0)$. Set $\rho = \rho_0 + \rho_1$ and $u = u_0 + u_1$, use $P = K\rho^\gamma$, and keep only first-order terms. Define the derivative that moves with the background, $D_t \equiv \partial_t + u_0\,\partial_x$ (the co-moving derivative). Combining the two disturbance equations yields a single wave equation.
+def shock_mach(ratio):                           # exact shock tube with equal density and pressure ratio "ratio"
+    f = lambda ps: (ps - 1)*np.sqrt(2/G/((G + 1)*ps + G - 1)) - 2/(G - 1)*np.sqrt(ratio)*(1 - (ps/ratio)**((G - 1)/2/G))
+    ps = brentq(f, 1, ratio)
+    return np.sqrt(1 + (G + 1)/2/G*(ps - 1))
 
-$$
-D_t^2\,\rho_1 - c_0^2\,\partial_x^2\,\rho_1 = 0
-$$
+if __name__ == "__main__":
+    print("small pulse (0.1%): where the three signals are at t=2")
+    for M in (0.4, 1.2):
+        x, U, _ = solve(M, 1.001, 0.05, 2.0)
+        p = (G - 1)*(U[2] - U[1]**2/U[0]/2)*G - 1
+        rho = U[0] - 1
+        mid = x[np.argmin(np.where(abs(x - 2*M) < .5, rho, 9))]
+        a = x < 2*M - .5; b = x > 2*M + .5
+        print(f"  M={M}: left {x[a][np.argmax(p[a])]:+.3f} (exact {2*(M-1):+.1f})  middle {mid:+.3f} ({2*M:+.1f})  right {x[b][np.argmax(p[b])]:+.3f} ({2*(M+1):+.1f})")
+    lim = brentq(lambda q: shock_mach(q) - 1.2, 1.01, 20)
+    print(f"M=1.2: a pressure jump runs upstream when p4/p1 > {lim:.3f}")
+    print(" p4/p1   shock Mach   front speed M0-Ms   upstream reach, width 0.05   width 0.5")
+    for q in (1.1, 2.0, 2.4, 3.0, 5.0, 10.0):
+        ms = shock_mach(q)
+        a = solve(1.2, q, 0.05, 1.5)[2]; b = solve(1.2, q, 0.5, 1.5, x0=-4)[2]
+        print(f"{q:5.1f}     {ms:.3f}         {1.2-ms:+.3f}              {a:+.3f}                    {b:+.3f}")
+```
 
-Here $c_0$ is the speed of sound.
+```text
+small pulse (0.1%): where the three signals are at t=2
+  M=0.4: left -1.198 (exact -1.2)  middle +0.797 (+0.8)  right +2.803 (+2.8)
+  M=1.2: left +0.397 (exact +0.4)  middle +2.397 (+2.4)  right +4.402 (+4.4)
+M=1.2: a pressure jump runs upstream when p4/p1 > 2.053
+ p4/p1   shock Mach   front speed M0-Ms   upstream reach, width 0.05   width 0.5
+  1.1     1.021         +0.179              +0.000                    +0.000
+  2.0     1.191         +0.009              -0.002                    -0.005
+  2.4     1.258         -0.058              -0.028                    -0.093
+  3.0     1.351         -0.151              -0.077                    -0.230
+  5.0     1.621         -0.421              -0.218                    -0.637
+ 10.0     2.149         -0.949              -0.468                    -1.358
+```
 
-$$
-c_0 = \sqrt{\gamma\,\frac{P_0}{\rho_0}}
-$$
+## The limit is a pressure ratio of 2.053
 
-$\gamma$ is the specific-heat ratio. Plugging $\rho_1 \sim e^{i(kx-\omega t)}$ into this equation drops out the dispersion relation.
+The three weak signals lie within 0.003 of the positions predicted by the characteristic speeds. At $M=1.2$ even the left signal drifts to +0.4. So far the textbook holds.
 
-$$
-\frac{\omega}{k} = u_0 \pm c_0
-$$
+Above a pressure ratio of 2.053 the front speed changes sign. At a ratio of 3 the shock Mach number is 1.351 and the front climbs the stream at 0.151 times the speed of sound. At a ratio of 10 it climbs at 0.949 times.
 
-$\omega$ is the angular frequency and $k$ is the wavenumber. The disturbance rides along with the background flow $u_0$ and spreads left and right at the sound speed $c_0$. In other words, a disturbance at one point splits into two speeds: $u_0 + c_0$ and $u_0 - c_0$.
+The last two columns show how far the front got beyond the left edge of the high-pressure section by time 1.5. For a wide section (half width 0.5) and ratio 3 it is 0.230, close to the 0.227 given by the exact speed. For a narrow one (half width 0.05) it is only 0.077. An expansion wave from the right edge catches the shock and weakens it. A weaker shock is closer to the speed of sound, and once $M_s$ drops below 1.2 it drifts back.
 
-## Characteristics that split three ways
+<StrongPulseUpstreamLab />
 
-The two sound waves aren't the whole story. The third signal is the fluid itself. Suppose we dye the fluid. If at $t=0$ we color the left side blue and the right side red, the color boundary $\phi$ is simply carried along with the flow.
+Set the ratio below 2 and the left front starts to drift right. Set the half width to 0.05 and the front soon stops climbing.
 
-$$
-\partial_t \phi + u_0\,\partial_x \phi = 0
-$$
+Holding a position against the stream needs sustained pressure. A bow shock can stand ahead of a body because the body keeps supplying it.
 
-This signal moves at speed $u_0$. This is the entropy (or contact) characteristic. To summarize, a one-dimensional flow has three characteristic speeds.
+## What this means for outflow boundaries
 
-$$
-\lambda_- = u_0 - c_0, \qquad \lambda_0 = u_0, \qquad \lambda_+ = u_0 + c_0
-$$
+A supersonic outlet gets no physical boundary condition, since all three characteristics leave the domain. The rule is valid **only while the outlet stays supersonic**. If strong compression at the outlet sends a shock into the domain, the flow behind it is subsonic there and one pressure value must be set. That is a reason to check the outlet Mach number during the initial transient.
 
-The lines in the $(x,t)$ plane that satisfy $\dfrac{dx}{dt} = \lambda$ are called characteristic curves. The $\lambda_\pm$ are the sound waves, and $\lambda_0$ is the transport of material. Along each acoustic characteristic the Riemann invariant $u \pm \dfrac{2c}{\gamma-1}$ stays constant, and along the material characteristic the entropy is conserved.
-
-At $M = u_0/c_0$ of 0.4, $\lambda_-$ is still negative, so the left-going sound wave reaches upstream. Once $M$ passes 1, $\lambda_- = u_0 - c_0$ turns positive and all three signals run only downstream.
-
-The same split in more than one dimension picks up a repeated root and tangential pieces, laid out in [the Euler eigensystem for an arbitrary face normal](/en/posts/2026-06-03-euler-eigensystem-general-normal/). In one dimension that repeat folds into the single entropy wave.
-
-## Above Mach 1, the cone of influence tips over
-
-The same story is sharper on a spacetime diagram. The wedge between the three characteristic curves $C_-,\,C_0,\,C_+$ emanating from the source is the domain of influence. It's the set of spacetime events the source can send a signal to.
-
-When $M<1$, this wedge opens on both sides of the vertical line. A signal can travel either upstream or downstream. When $M>1$, the whole wedge tips over to the right. Even the $C_-$ characteristic leans to the right, so no upstream event is inside the domain of influence. This is why, in supersonic flow, "upstream can't see downstream." Numerically, this is exactly the reason you must not impose a boundary condition at a supersonic outlet.
-
-In the diagram below, drag the round probe around.
-
-<CharacteristicConeXT />
-
-Place the probe inside the wedge and it turns green (reachable); place it outside and it turns red (unreachable). Raise $u_0$ above 1, and no matter where you put the probe to the left of the source, it stays red. Upstream is completely cut off from the signal.
-
-## Scope of the illustration
-
-The characteristic speeds are local analytical properties of the idealized equations. The small-amplitude example does not reproduce a general nonlinear flow or establish boundary-condition performance. Numerical peak positions and outputs in an earlier version have not been independently checked. The diagram is a conceptual explanation of propagation, not a verification study or a prescription for an engineering boundary.
-
-Related notes: [Streamlines and pathlines](/en/posts/2026-05-28-streamline-pathline-streakline-material-derivative/), [Normal-incidence acoustics](/en/posts/2026-06-14-acoustic-interface-transmission-snell/).
+The calculation is one-dimensional and inviscid, for an ideal gas with specific-heat ratio 1.4. In two and three dimensions pressure escapes sideways, so the front weakens faster at the same ratio. How characteristics collide and form a shock is shown with the [Burgers equation](/en/posts/2026-05-01-burgers-characteristics-shock-formation/). The exact shock-tube solution is explained in the [stiffened-gas Riemann post](/en/posts/2026-12-12-stiffened-gas-exact-riemann-extreme-benchmarks/). For the limits of weak-wave theory in two dimensions, see the [supersonic flat plate](/en/posts/2026-12-22-supersonic-flat-plate-shock-expansion-vs-ackeret/).
