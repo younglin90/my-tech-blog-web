@@ -11,7 +11,8 @@
  * - 바뀐 src/content/posts/{locale}/{slug}.mdx 중 공개·색인 대상 글의 정본 URL과 그 locale 홈만 보낸다.
  *   IndexNow는 "바뀐 URL만" 보내라고 요구한다(www.indexnow.org/documentation). 매번 전체 sitemap을 보내지 않는다.
  * - 키는 public/<key>.txt 파일 이름이 곧 키다. IndexNow 프로토콜상 키 파일은 공개가 정상이다.
- * - 배포(Cloudflare Pages)가 끝나기 전에 알리면 크롤러가 이전 페이지를 가져가므로, 첫 URL이 200을 줄 때까지 기다린다.
+ * - 배포(Cloudflare Pages)가 끝나기 전에 알리면 크롤러가 이전 페이지를 가져가므로, 그 커밋의 Cloudflare Pages 체크가
+ *   성공할 때까지 기다린다(GITHUB_TOKEN 필요).
  */
 
 import { execFileSync } from 'node:child_process'
@@ -70,19 +71,36 @@ if (urlList.length === 0) {
 console.log(`IndexNow 대상 ${urlList.length}개:\n${urlList.join('\n')}`)
 if (dryRun) process.exit(0)
 
-// 배포 완료 대기: 첫 글 URL이 200을 줄 때까지 최대 20분
-const probe = urlList[0]
-let ok = false
-for (let i = 0; i < 40 && !ok; i++) {
-  try {
-    const r = await fetch(probe, { method: 'GET', redirect: 'manual' })
-    ok = r.status === 200
-  } catch {}
-  if (!ok) await new Promise((r) => setTimeout(r, 30_000))
-}
-if (!ok) {
-  console.error(`❌ ${probe} 가 20분 안에 200을 주지 않아 보내지 않음`)
-  process.exit(1)
+// 배포 완료 대기. 사이트를 직접 찔러 보면 Cloudflare가 GitHub 러너(데이터센터 IP)를 막아 200이 오지 않는다
+// (2026-12-22 첫 실행이 20분 내내 실패). 대신 이 커밋의 "Cloudflare Pages" 체크가 success가 될 때까지 기다린다.
+const repo = process.env.GITHUB_REPOSITORY
+const token = process.env.GITHUB_TOKEN
+const sha = after ?? process.env.GITHUB_SHA
+if (repo && token && sha) {
+  let state = 'pending'
+  for (let i = 0; i < 40 && state !== 'success'; i++) {
+    try {
+      const r = await fetch(
+        `https://api.github.com/repos/${repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent('Cloudflare Pages')}`,
+        { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } },
+      )
+      const run = (await r.json()).check_runs?.[0]
+      state = run?.status === 'completed' ? run.conclusion : 'pending'
+      if (state && state !== 'pending' && state !== 'success') {
+        console.error(`❌ Cloudflare Pages 배포가 ${state}로 끝나 보내지 않음`)
+        process.exit(1)
+      }
+    } catch {}
+    if (state !== 'success') await new Promise((r) => setTimeout(r, 30_000))
+  }
+  if (state !== 'success') {
+    console.error('❌ 20분 안에 Cloudflare Pages 배포가 끝나지 않아 보내지 않음')
+    process.exit(1)
+  }
+  console.log('Cloudflare Pages 배포 완료 확인')
+  await new Promise((r) => setTimeout(r, 60_000)) // CDN 전파 여유
+} else {
+  console.log('ℹ️ GITHUB_TOKEN 없음: 배포 대기 없이 보냄 (로컬 실행)')
 }
 
 const res = await fetch('https://api.indexnow.org/indexnow', {
