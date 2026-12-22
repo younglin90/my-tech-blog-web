@@ -58,7 +58,9 @@ for (const file of changed) {
   if (!m || !existsSync(file)) continue
   const fm = readFileSync(file, 'utf8').match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ''
   if (/^draft:\s*true/m.test(fm) || /^noindex:\s*true/m.test(fm) || /^editorialOnly:\s*true/m.test(fm)) continue
-  const slug = fm.match(/^slug:\s*"?([^"\n]+)"?/m)?.[1]?.trim() ?? m[2]
+  // URL의 slug는 파일 이름에서 온다(contentlayer.config.ts). frontmatter의 slug 필드는 날짜가 빠진 옛 값인
+  // 경우가 있어(예: lbm-convection-diffusion-ce-error) 쓰면 404 주소를 보낸다.
+  const slug = m[2]
   urls.add(`${SITE_URL}/${m[1]}/posts/${slug}/`)
   urls.add(`${SITE_URL}/${m[1]}/`)
 }

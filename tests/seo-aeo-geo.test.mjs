@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
+import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { extractQaPairs, extractDoiCitations, hasExecutablePython, seoDescription } from '../scripts/lib/clean-body.mjs'
 
@@ -273,6 +274,27 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     }
     // 2026-12-22 기준 326KB → 이 PR 이후 약 228KB. 다시 늘면 원인을 찾을 수 있게 여유를 둔 상한.
     assert.ok(gz <= 245 * 1024, `first-load JS ${Math.round(gz / 1024)}KB gz exceeds 245KB budget`)
+  })
+
+  // CI의 얕은 clone(depth 1)에는 비교할 과거 커밋이 없으므로 그때는 건너뛴다.
+  const hasHistory = (() => {
+    try {
+      execFileSync('git', ['cat-file', '-e', '779fb0a^{commit}'], { cwd: new URL('.', root), stdio: 'ignore' })
+      return true
+    } catch {
+      return false
+    }
+  })()
+  test('IndexNow sends the canonical URL from the file name, not a stale frontmatter slug', { skip: !hasHistory && 'shallow clone' }, () => {
+    const out = execFileSync('node', ['scripts/indexnow-changed.mjs', '779fb0a', '69f180a', '--dry-run'], {
+      cwd: new URL('.', root),
+      encoding: 'utf8',
+    })
+    const urls = out.split('\n').filter((l) => l.startsWith('https://'))
+    for (const u of urls.filter((u) => u.includes('/posts/'))) {
+      const rel = new URL(u).pathname
+      assert.ok(existsSync(new URL(`out${rel}index.html`, root)), `IndexNow would send a 404: ${u}`)
+    }
   })
 
   test('IndexNow key file is published at the site root and matches its file name', () => {
