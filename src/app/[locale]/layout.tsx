@@ -70,7 +70,10 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
     url: `${SITE_URL}/en/about/`,
     // sameAs는 "같은 사람을 가리키는 다른 프로필"만 담는다. 논문 DOI는 사람이 아니라 저작물이므로
     // 아래 subjectOf(ScholarlyArticle, author = 이 Person)로만 연결한다.
-    sameAs: ['https://github.com/younglin90'],
+    sameAs: [
+      'https://github.com/younglin90',
+      'https://scholar.google.com/citations?user=5nhG4gIAAAAJ',
+    ],
     mainEntityOfPage: { '@id': `${SITE_URL}/en/about/#webpage` },
     knowsLanguage: LOCALES.map((l) => HREFLANG[l]),
     knowsAbout: [
