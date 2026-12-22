@@ -65,6 +65,16 @@ export function AuthorBio() {
               <BookOpen className="h-3.5 w-3.5" />
               KSPE Paper (DOI) ↗
             </a>
+            <a
+              href="https://scholar.google.com/citations?user=5nhG4gIAAAAJ"
+              target="_blank"
+              rel="noopener noreferrer me"
+              className="inline-flex items-center gap-1.5 text-xs font-medium transition-opacity hover:opacity-75"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Google Scholar ↗
+            </a>
             <Link
               href={`/${locale}/about/#editorial-practice`}
               className="inline-flex items-center gap-1.5 text-xs font-medium transition-opacity hover:opacity-75"

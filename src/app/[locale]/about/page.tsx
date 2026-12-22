@@ -99,6 +99,7 @@ export default async function AboutPage({ params }: AboutProps) {
         <ul className="space-y-2 text-sm">
           <li><a href="https://doi.org/10.6108/KSPE.2017.21.5.071" target="_blank" rel="noopener noreferrer" className="underline">{t(loc, 'about.authorBackground.paper')}</a></li>
           <li><a href="https://github.com/younglin90" target="_blank" rel="noopener noreferrer" className="underline">GitHub · younglin90</a></li>
+          <li><a href="https://scholar.google.com/citations?user=5nhG4gIAAAAJ" target="_blank" rel="noopener noreferrer me" className="underline">Google Scholar · Young-Lin Yoo</a></li>
         </ul>
       </section>
 

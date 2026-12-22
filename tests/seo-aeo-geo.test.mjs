@@ -233,6 +233,7 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
       assert.ok(article.publisher.logo?.url, 'publisher must carry a logo')
       const person = schemas.find((s) => s['@type'] === 'Person')
       assert.ok(person.sameAs.every((u) => !u.includes('doi.org')), 'a DOI identifies a paper, not the person')
+      assert.ok(person.sameAs.includes('https://scholar.google.com/citations?user=5nhG4gIAAAAJ'), 'Person should link the author\'s Google Scholar profile')
 
       const home = read(`out/${locale}/index.html`)
       const desc = home.match(/<meta name="description" content="([^"]+)"/)?.[1] ?? ''
