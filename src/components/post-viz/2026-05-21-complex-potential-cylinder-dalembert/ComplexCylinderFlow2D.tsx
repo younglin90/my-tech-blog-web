@@ -43,7 +43,7 @@ export function ComplexCylinderFlow2D() {
       const r = Math.sqrt(r2)
       const sinT = y / r
       const lnr = Math.log(r)
-      return U * (r - (R * R) / r) * sinT + (Gamma / (2 * Math.PI)) * lnr
+      return U * (r - (R * R) / r) * sinT - (Gamma / (2 * Math.PI)) * lnr
     }
 
     const phi = (x: number, y: number) => {
@@ -93,11 +93,18 @@ export function ComplexCylinderFlow2D() {
         for (let j = 0; j < Ny; j++) {
           const y0 = yMin + j * dy
           const y1 = yMin + (j + 1) * dy
-          const v00 = grid[i][j]
-          const v10 = grid[i + 1][j]
-          const v01 = grid[i][j + 1]
-          const v11 = grid[i + 1][j + 1]
+          let v00 = grid[i][j]
+          let v10 = grid[i + 1][j]
+          let v01 = grid[i][j + 1]
+          let v11 = grid[i + 1][j + 1]
           if (!isFinite(v00) || !isFinite(v10) || !isFinite(v01) || !isFinite(v11)) continue
+          // atan2 jumps by 2*pi across y = 0, x < 0: move the lower corners to the upper branch
+          if (grid === gridPhi && x1 < 0 && y0 < 0 && y1 > -1e-9) {
+            if (Math.atan2(y0, x0) < 0) v00 += Gamma
+            if (Math.atan2(y0, x1) < 0) v10 += Gamma
+            if (Math.atan2(y1, x0) < 0) v01 += Gamma
+            if (Math.atan2(y1, x1) < 0) v11 += Gamma
+          }
 
           const pts: [number, number][] = []
           const seg = (vA: number, vB: number, xA: number, yA: number, xB: number, yB: number) => {
@@ -196,7 +203,7 @@ export function ComplexCylinderFlow2D() {
         </div>
       </div>
       <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
-        W(z) = Uz + m/z + iΓ/(2π)·ln(z). When Γ=0 the picture is symmetric — d&apos;Alembert&apos;s zero drag. Slide Γ to break the symmetry and lift appears (Kutta–Joukowski).
+        W(z) = Uz + m/z − iΓ/(2π)·ln(z), Γ counterclockwise. At Γ=0 the picture is symmetric. Slide Γ negative and the flow speeds up over the top: lift points up (Kutta–Joukowski), while drag stays zero.
       </p>
     </div>
   )

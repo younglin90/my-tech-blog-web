@@ -1,27 +1,25 @@
 ---
-title: "Moment space in lattice Boltzmann models"
+title: "When does MRT lattice Boltzmann beat BGK?"
 date: 2026-06-26
-updated: 2026-12-09
-description: "Moment space is a change of variables for describing populations and their collective properties."
+updated: 2026-12-22
+description: "On a Taylor–Green vortex MRT and BGK agree to four decimals. On a thin shear layer at Re=30,000 only BGK diverges."
 tags: ["LBM", "MRT", "Lattice-Boltzmann", "Collision-Operator", "Taylor-Green"]
 locale: en
 slug: mrt-lbm-moment-space-collision
-takeaway: "Changing to a non-orthonormal basis rewrites the same vector as (-1, 4) and alters naive coordinate norms; moment-space collision must separate conserved invariants from basis representation."
+takeaway: "A smooth Taylor–Green decay cannot tell MRT from BGK. On a barely resolved shear layer at Re=30,000, BGK diverges at t*=0.66 while MRT runs to the end."
 draft: false
 ---
 
 import { MRTMomentRelaxationLab } from '@/components/post-viz/2026-06-26-mrt-lbm-moment-space-collision/MRTMomentRelaxationLab'
 import { MRTLatticeVortexCanvas } from '@/components/post-viz/2026-06-26-mrt-lbm-moment-space-collision/MRTLatticeVortexCanvas'
 
-Moment space is a change of variables for describing populations and their collective properties. A comparison of relaxation models requires stating which moments and assumptions are involved; a single demonstration cannot prove universal superiority.
-
-The numerical examples and figures in this article have not been independently reproduced in this review; quantitative results are illustrative rather than validation data.
+Moment space rewrites the distribution functions as quantities with physical meaning. MRT relaxes each of those moments at its own rate. The runs below set MRT beside BGK on one problem where the difference does not show and one where it does.
 
 Shove the $s_\nu$ bar to 1.99 and the viscosity readout falls toward 0. The $s_e$ and $s_q$ bars stay where they are.
 
 <MRTMomentRelaxationLab />
 
-The conserved bars $\rho$, $j_x$, $j_y$ sit on zero. BGK ties every bar to one number. That tie is where the checkerboard shows up at low viscosity.
+The conserved bars $\rho$, $j_x$, $j_y$ sit on zero. BGK ties all the others to one number. That tie causes trouble when a barely resolved flow is run at low viscosity.
 
 ## The Weakness of Relaxing Everything in One Beat
 
@@ -73,7 +71,7 @@ $$
 
 Here $j_x = \rho u_x$, $j_y = \rho u_y$ are the momentum components. The equilibria of the stress moments $p_{xx}, p_{xy}$ couple to velocity gradients, so their relaxation rates set the viscosity.
 
-## A Different Rate per Moment — Degrees of Freedom Unrelated to Viscosity
+## A Different Rate per Moment: Degrees of Freedom Unrelated to Viscosity
 
 The shear viscosity is set by the relaxation rate of the stress moments, $s_\nu$.
 
@@ -101,9 +99,9 @@ The algorithm flows like this.
 
 Only collision happens in moment space; streaming proceeds in velocity space as usual. The extra cost is just two $9\times 9$ matrix products per cell.
 
-## Python — Measuring Viscous Decay with a Taylor–Green Vortex
+## Python: MRT and BGK on two problems
 
-For verification we use a Taylor–Green vortex. This flow has an exact viscous-decay solution, so you can check the implementation against numbers. The kinetic energy should decay as $\exp(-4\nu k^2 t)$, with $k$ the vortex wavenumber.
+The first problem is the Taylor–Green vortex. Its viscous decay is known exactly, so the implementation can be checked against numbers: kinetic energy should fall as $\exp(-4\nu k^2 t)$, with $k$ the vortex wavenumber. The second is a thin double shear layer. The layer is one or two cells thick, and a small disturbance rolls it up. BGK runs in the same code with every rate set to $1/\tau$.
 
 ```python
 import numpy as np
@@ -174,31 +172,72 @@ def stream(f):
         f[i] = np.roll(f[i], (cx[i], cy[i]), axis=(0, 1))
     return f
 
-def run_mrt_lbm(N=64, nu=0.004, U0=0.04, steps=2000):
+def bgk_rates(nu):
+    return np.array([0, 1, 1, 0, 1, 0, 1, 1, 1.0]) / (3*nu + 0.5)   # one rate for every mode
+
+def decay_history(s, N=64, nu=0.004, U0=0.04, steps=1601):
     f, k = taylor_green_init(N, U0)
-    s = relaxation_rates(nu)
-    e0 = None
+    out = []
     for t in range(steps):
-        f = mrt_collide(f, s)
-        f = stream(f)
+        f = stream(mrt_collide(f, s))
         if t % 400 == 0:
             _, ux, uy = macros(f)
-            E = np.mean(ux**2 + uy**2)
-            e0 = E if e0 is None else e0
-            print(f"t={t:5d}  KE/KE0={E/e0:.4f}  analytic={np.exp(-4*nu*k**2*t):.4f}")
+            out.append((t, np.mean(ux**2 + uy**2), np.exp(-4*nu*k**2*t)))
+    return [(t, e / out[0][1], a) for t, e, a in out]
 
-run_mrt_lbm()
+def shear_layer(s, N=128, U0=0.1, width=80.0):
+    """thin double shear layer; returns the divergence time, or the energy ratio at t*=1"""
+    x = np.arange(N) / N
+    X, Y = np.meshgrid(x, x, indexing='ij')
+    ux = U0 * np.where(Y <= 0.5, np.tanh(width*(Y - 0.25)), np.tanh(width*(0.75 - Y)))
+    uy = 0.05 * U0 * np.sin(2*np.pi*(X + 0.25))
+    f, e0 = d2q9_equilibrium(np.ones((N, N)), ux, uy), np.mean(ux**2 + uy**2)
+    for t in range(int(N / U0)):
+        f = stream(mrt_collide(f, s))
+        if t % 50 == 0:
+            _, ux, uy = macros(f)
+            if not np.isfinite(ux).all() or np.abs(ux).max() > 1:
+                return f"diverged at t*={t*U0/N:.2f}"
+    _, ux, uy = macros(f)
+    return f"finite, KE/KE0={np.mean(ux**2 + uy**2)/e0:.3f}"
+
+if __name__ == "__main__":
+    np.seterr(all="ignore")                 # silence warnings from the diverging case
+    nu = 0.004
+    print("Taylor-Green, N=64, nu=0.004")
+    for (t, m, a), (_, b, _) in zip(decay_history(relaxation_rates(nu)), decay_history(bgk_rates(nu))):
+        print(f"t={t:5d}  MRT={m:.4f}  BGK={b:.4f}  analytic={a:.4f}")
+    print("Double shear layer, N=128, U0=0.1")
+    for Re in (10000, 30000):
+        nu = 0.1 * 128 / Re
+        print(f"Re={Re}  BGK: {shear_layer(bgk_rates(nu))}  |  MRT: {shear_layer(relaxation_rates(nu))}")
 ```
 
-The analytic value printed beside the kinetic energy is $\exp(-4\nu k^2 t)$. Defaults are $N=64$, $\nu=0.004$, $k=2\pi/N$, so $4\nu k^2 = 0.016\,(\pi/32)^2 \approx 1.54\times 10^{-4}$. At $t=400$ the exponent is about $-0.0617$ and the factor is about 0.940. At $t=1600$ it is about $-0.247$ and the factor is about 0.781. `range(2000)` means the last printed $t$ is 1600. Matching to two decimals is that factor against the numerical kinetic energy. BGK on the same lattice and the same $\nu$ diverges first, at a lower viscosity.
+The output is:
 
-## BGK and MRT Side by Side at the Same Re
+```text
+Taylor-Green, N=64, nu=0.004
+t=    0  MRT=1.0000  BGK=1.0000  analytic=1.0000
+t=  400  MRT=0.9431  BGK=0.9431  analytic=0.9402
+t=  800  MRT=0.8868  BGK=0.8868  analytic=0.8839
+t= 1200  MRT=0.8338  BGK=0.8338  analytic=0.8311
+t= 1600  MRT=0.7839  BGK=0.7839  analytic=0.7813
+Double shear layer, N=128, U0=0.1
+Re=10000  BGK: finite, KE/KE0=0.963  |  MRT: finite, KE/KE0=0.963
+Re=30000  BGK: diverged at t*=0.66  |  MRT: finite, KE/KE0=0.982
+```
 
-The viscosity slider slows the decay. The BGK/MRT button decides whether the lattice survives at that same $\nu$.
+The analytic value is $\exp(-4\nu k^2 t)$. With $N=64$, $\nu=0.004$ and $k=2\pi/N$, $4\nu k^2 = 0.016\,(\pi/32)^2 \approx 1.54\times 10^{-4}$, which gives about 0.781 at $t=1600$. The numerical 0.7839 is 0.0026 higher. Turned into a decay rate, the effective viscosity is 98.7 percent of the value that was set. MRT and BGK agree to four decimals. The flow is smooth, the high-order modes are almost empty, and changing their relaxation rates has nothing to act on.
+
+## The shear layer is where they part
+
+The figure below is also a Taylor–Green vortex. Pressing the BGK/MRT button barely changes the decay, which matches the Taylor–Green part of the output.
 
 <MRTLatticeVortexCanvas />
 
-Drop the viscosity to around $0.002$ and leave BGK on. A rough pattern creeps across the lattice and "diverged" appears. Switch to MRT at the same viscosity and reset. The vortex decays smoothly. At $\nu=0.002$, $s_\nu = 1/(3\times 0.002+0.5) = 1/0.506 \approx 1.976$. BGK pushes the ghost modes to that same number. The listing's $1.64$, $1.54$, and $1.7$ stay beside it.
+On the shear layer they part. At $\mathrm{Re}=10000$ both methods reach the end with the same energy ratio, 0.963. At $\mathrm{Re}=30000$ BGK diverges at $t^*=0.66$, while MRT finishes with 0.982. Here $t^*=tU_0/N$. The viscosity is $\nu\approx 4.3\times10^{-4}$ and $s_\nu = 1/(3\nu+0.5)\approx 1.995$. BGK pushes the high-order modes to 1.995 as well and hardly relaxes them. MRT keeps those slots at 1.64, 1.54 and 1.7.
+
+The comparison has conditions. On a 64-cell grid at $\mathrm{Re}=10000$, with $U_0$ at 0.04 or 0.1, BGK did not diverge either. Resolution, velocity and Re decide it together. Nor does reaching the end make the MRT answer accurate: when the layer is one or two cells thick, the shape of the rolled-up vortices depends on the grid. An earlier version said BGK diverges on the Taylor–Green vortex near $\nu=0.002$. Rerun, it stays finite down to $\nu=0.0005$, and the text has been corrected.
 
 ## Related reading
 

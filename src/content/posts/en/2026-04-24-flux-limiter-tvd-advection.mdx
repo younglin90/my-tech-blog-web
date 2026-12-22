@@ -1,25 +1,25 @@
 ---
 title: "Flux limiters in one-dimensional linear advection"
 date: 2026-04-24
-updated: 2026-10-19
-description: "A passive scalar pulse illustrates the difference between stability, monotonicity and numerical diffusion."
+updated: 2026-12-22
+description: "One script measures step error and sine-wave order for five schemes at CFL 0.5 over 500 steps."
 tags: ["Algorithms", "TVD", "Flux-Limiter", "Advection", "Numerical-Analysis"]
 draft: false
 series: "numerical-methods"
-takeaway: "Inside the Sweby region a step grows no new peaks. On a smooth wave the order still splits by limiter, from about 1.3 to 2.0."
+takeaway: "On the step, superbee has the smallest L1 error, 0.0088, while Lax–Wendroff leaves the range with a maximum of 1.235 and a minimum of -0.238. On a smooth wave the measured orders run from 1.89 to 2.33."
 ---
 
 import { LimiterAdvection1D } from '@/components/post-viz/2026-04-24-flux-limiter-tvd-advection/LimiterAdvection1D'
 
-This article uses constant-velocity linear advection of a rectangular scalar pulse to illustrate the distinction between temporal stability and preservation of the scalar range. The published example is educational, not a record of a verified project run.
+This article moves a rectangular scalar pulse at constant velocity and separates two questions: is the scheme stable, and does it keep the scalar inside its original range? Every number below is the output of the listing as printed.
 
 The limiter buttons start on `lax-wendroff`. Leave the CFL slider at 0.5 and the orange curve grows bumps around the step. Switch to `superbee` and those bumps leave.
 
 <LimiterAdvection1D />
 
-Orange is the numerical solution. The cyan dashed curve is the exact one. `minmod` stays dull on both sides, with no bump. `superbee` can look sharper than the original step. Push CFL near 0.9 and even the quiet limiters spread. Stability does not cancel numerical diffusion.
+Orange is the numerical solution and the cyan dashed curve is the exact one. `minmod` rounds both edges but grows no bump. `superbee` keeps each edge within a few cells. Push CFL near 0.9 and the edges smear less, not more, because the numerical viscosity of first-order upwind scales with $(1-\mathrm{CFL})$.
 
-## The Source of the Oscillation — Godunov's Wall
+## The Source of the Oscillation: Godunov's Wall
 
 The 1D linear advection equation is
 
@@ -35,7 +35,7 @@ $$
 
 This is the **flux-conserving form**, and it preserves conserved quantities (mass, momentum, energy) down to machine precision. Lax–Wendroff is a linear scheme that adds a 2nd-order Taylor correction to this form.
 
-But a theorem Godunov proved in 1959 is unforgiving: *no linear scheme for the linear constant-coefficient advection equation can be both monotone and 2nd-order (or higher) accurate.* You must give up one of the two. Lax–Wendroff chose 2nd-order accuracy and sacrificed monotonicity — hence the oscillations at the step.
+But a theorem Godunov proved in 1959 is unforgiving: *no linear scheme for the linear constant-coefficient advection equation can be both monotone and 2nd-order (or higher) accurate.* You must give up one of the two. Lax–Wendroff chose 2nd-order accuracy and sacrificed monotonicity, hence the oscillations at the step.
 
 ## The TVD Condition: Harten's Inequality
 
@@ -47,7 +47,7 @@ $$
 
 The left-hand side measures the total variation in the numerical solution. Schemes for which it does not increase are called **TVD**. For arbitrary arrays, non-increasing total variation alone does not prove a pointwise range bound; consider the additional conditions of the particular scheme and the counterexample below.
 
-To go around Godunov's wall, the scheme must become *nonlinear* — it must change shape based on how smooth the solution is locally. 2nd order in smooth regions, 1st-order upwind near sharp gradients. The switch is controlled by a **flux limiter**.
+To go around Godunov's wall, the scheme must become *nonlinear*: it must change shape based on how smooth the solution is locally. 2nd order in smooth regions, 1st-order upwind near sharp gradients. The switch is controlled by a **flux limiter**.
 
 ## Flux Limiter in One Line
 
@@ -75,21 +75,19 @@ In Sweby's diagram, any limiter satisfying **$0 \le \varphi(r) \le \min(2r,\,2)$
 
 | Limiter | Definition | Character |
 |---|---|---|
-| minmod | $\max(0,\min(1,r))$ | Most cautious. Preserves steps, slightly dull on smooth waves |
+| minmod | $\max(0,\min(1,r))$ | Most cautious. Smears edges the most of the four |
 | superbee | $\max(0,\min(2r,1),\min(r,2))$ | Sharpest. Can cut smooth waves into staircases |
 | van Leer | $(r+|r|)/(1+|r|)$ | Smooth balance. Differentiable |
 | MC | $\max(0,\min(\tfrac{1+r}{2},2,2r))$ | Solid default |
 
 ## Comparing Them in Python
 
-With roll-based vectorization, this fits in 40 lines. 200 cells, $\mathrm{CFL} = 0.5$, 500 steps (periodic BC; the wave travels around the domain about 2.5 times).
+The grid has 200 cells, $\mathrm{CFL} = 0.5$, 500 steps and periodic boundaries. The pulse travels 250 cells, or 1.25 trips, so the error has to be taken against the exact profile shifted by 50 cells, not against the initial one. The order on a smooth wave comes from a sine wave carried once around on 200 and 400 cells.
 
 ```python
 import numpy as np
 
-A rectangular pulse transported at constant speed is a useful illustration of numerical oscillation. Stability alone does not imply monotonicity; these are different mathematical properties.
-
-The table and smooth-wave orders are illustration values, not independently reproduced measurements. In particular, the listed superbee overshoot is not zero. A single pulse on one grid cannot establish a convergence order.
+def limiter_phi(name, r):
     r = np.where(np.isfinite(r), r, 0.0)
     if name == 'donor':    return np.zeros_like(r)
     if name == 'lw':       return np.ones_like(r)
@@ -115,32 +113,49 @@ def advect_limited_fvm(q, cfl, name):
 N, cfl, steps = 200, 0.5, 500
 x  = np.arange(N) / N
 q0 = ((x > 0.2) & (x < 0.4)).astype(float)
-for name in ['lw', 'minmod', 'superbee', 'vanleer', 'mc']:
+exact = np.roll(q0, int(round(cfl * steps)))   # exact solution: 500 steps = 250 cells
+
+def sine_l1_error(name, N, cfl=0.5):
+    """L1 error of a sine wave after one period (cell averages)"""
+    edge = np.arange(N + 1) / N
+    q0 = -np.diff(np.cos(2 * np.pi * edge)) * N / (2 * np.pi)
+    q = q0.copy()
+    for _ in range(int(round(N / cfl))):
+        q = advect_limited_fvm(q, cfl, name)
+    return np.abs(q - q0).mean()
+
+for name in ['donor', 'lw', 'minmod', 'superbee', 'vanleer', 'mc']:
     q = q0.copy()
     for _ in range(steps):
         q = advect_limited_fvm(q, cfl, name)
-    l1 = np.abs(q - q0).sum() / N
-    print(f'{name:<9s}  L1={l1:.4f}  overshoot={q.max()-1:.3f}  undershoot={q.min():.3f}')
+    l1 = np.abs(q - exact).mean()
+    order = np.log2(sine_l1_error(name, 200) / sine_l1_error(name, 400))
+    print(f'{name:<9s} L1={l1:.4f}  max={q.max():.3f}  min={round(q.min(), 3) + 0.0:.3f}  sine order={order:.2f}')
 ```
 
-Representative results:
+The output is:
 
-| Limiter | $L_1$ error | Overshoot | Undershoot |
-|---|---|---|---|
-| lax-wendroff | 0.056 | +0.181 | −0.133 |
-| minmod | 0.081 | 0.000 | 0.000 |
-| superbee | 0.042 | +0.002 | 0.000 |
-| van Leer | 0.061 | 0.000 | 0.000 |
-| MC | 0.051 | 0.000 | 0.000 |
+```text
+donor     L1=0.0891  max=0.919  min=0.000  sine order=0.98
+lw        L1=0.0558  max=1.235  min=-0.238  sine order=2.00
+minmod    L1=0.0339  max=0.999  min=0.000  sine order=1.89
+superbee  L1=0.0088  max=1.000  min=0.000  sine order=1.95
+vanleer   L1=0.0216  max=1.000  min=0.000  sine order=2.15
+mc        L1=0.0179  max=1.000  min=0.000  sine order=2.33
+```
 
+Lax–Wendroff leaves the range by 0.235 above and 0.238 below. Everything else stays inside $[0,1]$. superbee has the smallest $L_1$ error, 0.0088. minmod's 0.0339 is about 3.9 times larger. First-order upwind reaches 0.0891 and its maximum has dropped to 0.919, so the flat top of the pulse has already melted.
 
+The ranking changes on the sine wave. The orders are 2.33 for MC, 2.15 for van Leer, 2.00 for Lax–Wendroff, 1.95 for superbee and 1.89 for minmod. Values above 2 are apparent orders over this pair of grids, not the formal order of the scheme. The limiter that holds the step best, superbee, falls behind MC on the smooth wave. No single limiter wins both tests.
+
+An earlier version printed a table (superbee 0.042, Lax–Wendroff overshoot +0.181 and so on) that this code does not reproduce, so it is gone. The error was also being taken against the unshifted initial profile; that is corrected here.
 
 ## At r=1 the four limiters return the same phi
 
 Plug $r=1$ into the table. minmod, superbee, van Leer, and MC all return 1. $\varphi=1$ is Lax–Wendroff. In the smooth middle they apply the same correction. They split only when $r$ leaves 1.
 
 
-The correction coefficient is already fixed by the code. With speed 1 and $\mathrm{CFL}=0.5$, the factor in front of the jump is 0.25. Even with $\varphi=1$, only a quarter of the neighbor jump is added. Five hundred steps travel $0.5\times 500=250$ cells. On a grid of 200 that is 1.25 trips around the periodic domain. The overshoot +0.181 is 18 percent of a unit pulse. The undershoot −0.133 is how far the floor goes negative. minmod's $L_1$ of 0.081 is about 1.9 times superbee's 0.042. Killing the bump costs that much extra smear.
+The correction coefficient is already fixed by the code. With speed 1 and $\mathrm{CFL}=0.5$, the factor in front of the jump is 0.25, so even $\varphi=1$ adds only a quarter of the neighboring jump. At $r=2$ the four limiters split: minmod gives 1, van Leer 4/3, MC 1.5 and superbee 2. That is the same order as the step errors 0.0339, 0.0216, 0.0179 and 0.0088. The more correction a limiter keeps, the less the edge smears.
 
 ## Related reading
 

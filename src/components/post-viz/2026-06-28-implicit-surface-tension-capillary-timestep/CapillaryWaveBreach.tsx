@@ -21,7 +21,7 @@ function analytic(t: number, gamma: number) {
   const wd2 = OMEGA * OMEGA - gamma * gamma
   if (wd2 <= 0) return Math.exp(-gamma * t)
   const wd = Math.sqrt(wd2)
-  return Math.exp(-gamma * t) * Math.cos(wd * t)
+  return Math.exp(-gamma * t) * (Math.cos(wd * t) + (gamma / wd) * Math.sin(wd * t))
 }
 
 export function CapillaryWaveBreach() {
@@ -121,7 +121,9 @@ export function CapillaryWaveBreach() {
     return () => cancelAnimationFrame(raf)
   }, [running, dtRatio, oh])
 
-  const explicitUnstable = dtRatio > 0.9
+  // damping is explicit too: stable while (w dt)^2 + 4 Oh (w dt) < 4
+  const dtLimit = (2 * (Math.sqrt(oh * oh + 1) - oh)) / OMEGA
+  const explicitUnstable = dtRatio > dtLimit
 
   return (
     <div
@@ -157,10 +159,10 @@ export function CapillaryWaveBreach() {
       </div>
       <div style={{ marginTop: 10, fontSize: 13, display: 'flex', gap: 18, flexWrap: 'wrap' }}>
         <span style={{ color: '#f97316' }}>
-          explicit surface tension: <b>{explicitUnstable ? 'DIVERGES' : 'stable'}</b>
+          explicit surface tension: <b>{explicitUnstable ? 'DIVERGES' : 'stable'}</b> (limit {dtLimit.toFixed(2)})
         </span>
-        <span style={{ color: 'var(--accent)' }}>implicit: stable</span>
-        <span style={{ color: 'var(--text-faint)' }}>—— analytic decay</span>
+        <span style={{ color: 'var(--accent)' }}>implicit: stable, over-damped</span>
+        <span style={{ color: 'var(--text-faint)' }}>- - analytic</span>
       </div>
     </div>
   )

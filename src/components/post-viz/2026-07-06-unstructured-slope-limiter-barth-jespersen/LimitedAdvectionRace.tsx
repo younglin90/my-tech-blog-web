@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 // Three linear-reconstruction MUSCL schemes race:
 //   - Unlimited (Fromm, central slope) -> dispersive overshoots near the jump
 //   - Barth-Jespersen -> monotone, sharp
-//   - Venkatakrishnan -> monotone, slightly smoother
+//   - Venkatakrishnan -> smooth, but leaves the range unless K is small
 const NX = 200
 const A = 1.0 // advection speed
 const CFL = 0.4
@@ -93,6 +93,9 @@ export function LimitedAdvectionRace() {
   const [running, setRunning] = useState(true)
   const [speed, setSpeed] = useState(3)
   const [tick, setTick] = useState(0)
+  const [K, setK] = useState(0.3)
+  const KRef = useRef(K)
+  KRef.current = K
   const speedRef = useRef(speed)
   speedRef.current = speed
 
@@ -149,7 +152,7 @@ export function LimitedAdvectionRace() {
         for (let s = 0; s < n; s++) {
           fields.current.none = step(fields.current.none, 'none', 0.3)
           fields.current.bj = step(fields.current.bj, 'bj', 0.3)
-          fields.current.venk = step(fields.current.venk, 'venk', 0.3)
+          fields.current.venk = step(fields.current.venk, 'venk', KRef.current)
         }
         setTick((t) => t + n)
       }
@@ -163,6 +166,16 @@ export function LimitedAdvectionRace() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running])
+
+  const range = (u: Float64Array) => {
+    let lo = Infinity
+    let hi = -Infinity
+    for (let i = 0; i < NX; i++) {
+      lo = Math.min(lo, u[i])
+      hi = Math.max(hi, u[i])
+    }
+    return `[${(Math.round(lo * 1e4) / 1e4 + 0).toFixed(4)}, ${hi.toFixed(4)}]`
+  }
 
   const legend = (color: string, label: string) => (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--text, #cdd9e5)' }}>
@@ -183,9 +196,9 @@ export function LimitedAdvectionRace() {
       }}
     >
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 10 }}>
-        {legend('#f87171', 'Unlimited (Fromm)')}
-        {legend('#22d3ee', 'Barth–Jespersen')}
-        {legend('#fbbf24', 'Venkatakrishnan')}
+        {legend('#f87171', `Unlimited (Fromm) ${range(fields.current.none)}`)}
+        {legend('#22d3ee', `Barth–Jespersen ${range(fields.current.bj)}`)}
+        {legend('#fbbf24', `Venkatakrishnan ${range(fields.current.venk)}`)}
       </div>
       <canvas ref={canvasRef} width={560} height={240} style={{ width: '100%', display: 'block', borderRadius: 8 }} />
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
@@ -229,11 +242,26 @@ export function LimitedAdvectionRace() {
             style={{ marginLeft: 8, verticalAlign: 'middle' }}
           />
         </label>
+        <label style={{ fontSize: 13, color: 'var(--text, #cdd9e5)' }}>
+          K = {K.toFixed(2)}
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={K}
+            onChange={(e) => {
+              setK(+e.target.value)
+              reset()
+            }}
+            style={{ marginLeft: 8, verticalAlign: 'middle' }}
+          />
+        </label>
         <span style={{ fontSize: 12, color: 'var(--text-muted, #7a90a8)' }}>t = {(tick * DT).toFixed(2)}</span>
       </div>
       <p style={{ fontSize: 12.5, color: 'var(--text-muted, #7a90a8)', margin: '10px 0 0' }}>
-        Watch the trailing edge of the square wave: the unlimited scheme grows ripples below zero, while both limiters
-        stay monotone.
+        The brackets show the current minimum and maximum. Barth–Jespersen stays in [0, 1]. Venkatakrishnan follows the
+        unlimited curve at K = 0.3 and returns to the range only as K goes to 0.
       </p>
     </div>
   )

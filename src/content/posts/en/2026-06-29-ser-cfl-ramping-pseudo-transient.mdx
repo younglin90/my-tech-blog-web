@@ -1,27 +1,25 @@
 ---
-title: "Pseudo-time and residual convergence"
+title: "When does SER get fast? Pseudo-time CFL ramping and the residual"
 date: 2026-06-29
-updated: 2026-12-09
-description: "Pseudo-time is an auxiliary numerical variable rather than elapsed physical time."
+updated: 2026-12-22
+description: "Iteration counts for fixed CFL and SER on steady Burgers at four starting CFL values. SER spends 186 of its 194 steps before the residual drops tenfold."
 tags: ["CFD", "SER", "Pseudo-Transient", "Convergence-Acceleration", "Implicit"]
 locale: en
 slug: ser-cfl-ramping-pseudo-transient
-takeaway: "Switched Evolution Relaxation ramps CFL_n = min(CFL_0 (||R_0||/||R_n||)^p, CFL_max) inversely with residual norm, transitioning from cautious startup into fast Newton-like convergence."
+takeaway: "SER speeds up only after the residual starts to fall. At CFL0=1, 186 of its 194 steps go into the first decade, and the starting CFL changes the count more than anything else."
 draft: false
 ---
 
 import { SerConvergenceRaceLab } from '@/components/post-viz/2026-06-29-ser-cfl-ramping-pseudo-transient/SerConvergenceRaceLab'
 import { CflRampScheduleViz } from '@/components/post-viz/2026-06-29-ser-cfl-ramping-pseudo-transient/CflRampScheduleViz'
 
-Pseudo-time is an auxiliary numerical variable rather than elapsed physical time. Iteration count and residual reduction depend on the chosen problem and convergence criterion, and cannot alone establish efficiency or accuracy.
+Pseudo-time is an auxiliary numerical variable, not elapsed physical time. The CFL number decides how large a step to take on the way to the steady state, and SER is a rule that grows it with the residual. The runs below use the steady Burgers equation to count how many steps SER saves and where the saving happens.
 
-The numerical examples and figures in this article have not been independently reproduced in this review; quantitative results are illustrative rather than validation data.
-
-Drag the fixed-CFL slider from 1 to 20 and the amber residual jumps to diverged, while SER only exposes the starting CFL and the exponent.
+Drag the fixed-CFL slider from 1 to 20 and the amber curve gets shorter and shorter. On the SER side you can change the starting CFL, the exponent and the cap.
 
 <SerConvergenceRaceLab />
 
-At $\mathrm{CFL}_0=1$ and $p=1$ the cyan curve bends down late. Raising $p$ to 1.5 steepens that drop, but the moment the early residual wobbles, cyan wobbles with it.
+At $\mathrm{CFL}_0=1$ and $p=1$ the cyan curve stays nearly flat for about 180 steps and then drops almost vertically. Raising $p$ to 1.5 only cuts 194 steps to 174, because on the flat stretch there is no residual ratio to raise.
 
 In a steady solver the CFL number (the time step made dimensionless by grid size and wave speed) is no longer about accuracy. It's a single knob that holds **both convergence speed and stability** at once.
 
@@ -33,7 +31,7 @@ $$
 \frac{\partial U}{\partial \tau} + R(U) = 0
 $$
 
-Here $\tau$ is pseudo-time with no physical meaning. As $\tau \to \infty$, $\partial U / \partial \tau \to 0$, so $R(U)=0$ — exactly the steady solution we wanted. We throw away time accuracy and aim only for the steady state. This is pseudo-transient continuation.
+Here $\tau$ is pseudo-time with no physical meaning. As $\tau \to \infty$, $\partial U / \partial \tau \to 0$, so $R(U)=0$, exactly the steady solution we wanted. We throw away time accuracy and aim only for the steady state. This is pseudo-transient continuation.
 
 March the fake time implicitly (backward Euler) and linearize the residual, and each iteration becomes this:
 
@@ -53,7 +51,7 @@ When $\Delta\tau \to \infty$, the term $I/\Delta\tau$ vanishes and only $(\parti
 
 So the ideal strategy is clear. **Keep $\Delta\tau$ small early to survive the nonlinearity, then grow it once the residual drops and you're near the solution, to soak up Newton's quadratic convergence.** The catch is "when, and by how much." SER hands that judgment to the residual.
 
-## SER — grow CFL by the inverse of the residual
+## SER: grow CFL by the inverse of the residual
 
 The rule Mulder and van Leer proposed in 1985 is remarkably simple. Grow the current CFL by the ratio of the initial to the current residual.
 
@@ -71,7 +69,7 @@ The denominator sums the convective wave speed $|u_i|$ and the diffusive wave sp
 
 With N=80 the spacing is 1/81. At $\nu=0.02$, $2\nu/\Delta x$ is 3.24, larger than $|u_i|$ on the linear guess. Fixed CFL 3 then keeps $\Delta\tau$ under 0.01. The cap 1e5 pushes $\Delta\tau$ into the hundreds, so $I/\Delta\tau$ nearly vanishes. The code shares the maximum of $|u|$ across every cell, even in the shock where the speed is near 0. That is stricter than the local step in the formula.
 
-## Python — solving steady Burgers two ways
+## Python: solving steady Burgers two ways
 
 We solve the steady viscous Burgers equation $u u_x = \nu u_{xx}$. The boundary conditions $u(0)=1$, $u(1)=-1$ create a stationary shock layer in the middle. One implicit pseudo-time step solves a tridiagonal matrix with the [Thomas algorithm](/en/posts/2026-05-04-implicit-diffusion-thomas-algorithm/). The same back-substitution that makes 1D diffusion unconditionally stable is where this left-hand side picks up its time term.
 
@@ -115,47 +113,61 @@ def ser_schedule(r0, rn, cfl0, p, cfl_max):
     return min(cfl0 * (r0 / rn) ** p, cfl_max)
 
 def converge(nu=0.02, ser=True, cfl0=1.0, p=1.0, cfl_max=1e5,
-             N=80, tol=1e-9, max_iter=600):
+             N=80, tol=1e-9, max_iter=1000):
+    """return (total iterations, iterations until the residual first drops tenfold)"""
     dx = 1.0 / (N + 1)
     x = np.linspace(dx, 1 - dx, N)
     u = 1 - 2 * x                          # linear initial guess
     r0 = np.linalg.norm(steady_residual(u, nu, dx)) / np.sqrt(N)
-    rn = r0
+    rn, first_decade = r0, None
     for it in range(1, max_iter + 1):
         cfl = ser_schedule(r0, rn, cfl0, p, cfl_max) if ser else cfl0
         dt = cfl * dx / (np.abs(u).max() + 2 * nu / dx)
         u = ptc_update(u, nu, dx, dt)
         rn = np.linalg.norm(steady_residual(u, nu, dx)) / np.sqrt(N)
-        if rn / r0 < tol:
-            return u, it
-    return u, max_iter
+        if first_decade is None and rn < 0.1 * r0:
+            first_decade = it
+        if rn < tol * r0:
+            break
+    return it, first_decade
 
-for tag, kw in [("fixed CFL=3", dict(ser=False, cfl0=3.0)),
-                ("SER  p=1.0", dict(ser=True, cfl0=1.0, p=1.0))]:
-    _, iters = converge(**kw)
-    print(f"{tag:14s} -> {iters:4d} iters")
+print("CFL0   fixed CFL (first decade)   SER p=1 (first decade)")
+for cfl0 in (1.0, 3.0, 10.0, 30.0):
+    a, a1 = converge(ser=False, cfl0=cfl0)
+    b, b1 = converge(ser=True, cfl0=cfl0)
+    print(f"{cfl0:4.0f}   {a:4d} ({a1:3d})                 {b:4d} ({b1:3d})")
+capped, _ = converge(ser=True, cfl0=1.0, cfl_max=20.0)
+print(f"SER, CFL0=1, cap=20 -> {capped}")
 ```
 
 The output looks like this.
 
 ```text
-fixed CFL=3    ->  588 iters
-SER  p=1.0     ->   34 iters
+CFL0   fixed CFL (first decade)   SER p=1 (first decade)
+   1    769 (252)                  194 (186)
+   3    265 ( 86)                   69 ( 63)
+  10     88 ( 27)                   24 ( 20)
+  30     37 ( 11)                   11 (  8)
+SER, CFL0=1, cap=20 -> 220
 ```
 
-Drop the cap slider and the schedule shows where the printed 34 iterations start getting long again. Cyan is CFL, pink is the residual.
+The number in brackets is the iteration at which the residual first falls tenfold. In the figure below, cyan is the CFL and pink is the residual. It starts from the first row of the table, $\mathrm{CFL}_0=1$, with the cap at 2,000.
 
 <CflRampScheduleViz />
 
-While the residual is flat early on, the CFL stays near $\mathrm{CFL}_0$. The instant the residual starts collapsing, the CFL shoots up almost vertically. That is the essence of SER: **the better the solution gets, the larger the step it allows.** Lower the cap to 20 and the CFL hits the ceiling, loses the late Newton acceleration, and the iteration count climbs back up.
+Early on the residual does not fall, so the CFL stays at $\mathrm{CFL}_0$. For the first 100 steps, while the straight-line guess gathers into the shock layer in the middle, the residual stays above 93 percent of its first value. Once the layer is in place the residual collapses and the CFL shoots up. At $\mathrm{CFL}_0=1$ the first decade takes 186 steps and the remaining eight decades take 8. Lower the cap to 20 and that final acceleration is lost, giving 220 steps.
 
-To reach a steady solution of the same accuracy, fixed CFL needs hundreds of iterations, SER just dozens. The gap opens up in the late phase, because SER drives the CFL into the thousands and effectively turns into Newton's method.
+What SER shortens is therefore the second half. From the same $\mathrm{CFL}_0$ it finishes in three to four times fewer iterations than fixed CFL. The length of the first half is set by the starting CFL, and it shrinks at a similar rate for both methods.
 
 ## Fixed CFL and SER, side by side
 
-588 divided by 34 is about 17. The tolerance is a residual ratio below 1e-9. With $p=1$, a starting CFL of 1, and a cap of 1e5, the ceiling hits once the residual ratio reaches 1e5, that is 1e-5. Four decades remain until 1e-9, all at CFL 1e5, already on the Newton side. Fixed CFL 3 spends the whole 588 steps without that stretch.
+Raise the starting CFL from 1 to 30 and fixed CFL falls from 769 steps to 37, while SER falls from 194 to 11. With different starting values the comparison flips: fixed $\mathrm{CFL}=10$ (88 steps) beats SER started at $\mathrm{CFL}_0=1$ (194 steps). A claim about SER needs its starting CFL next to it.
 
-The schedule is one line. $\mathrm{CFL}_n = \min(\mathrm{CFL}_0 (\lVert R_0\rVert/\lVert R_n\rVert)^p,\ \mathrm{CFL}_{\max})$. As the residual falls the step grows, then it stops at the cap.
+On this problem even a fixed CFL of 100 does not diverge. It takes 18 steps. The problem is one-dimensional, the Jacobian is solved exactly at every step, and the initial guess already has the sign structure of the solution. None of that licenses a large starting CFL in compressible flow. SER is for problems that cannot start at a large CFL.
+
+An earlier version reported 588 steps for fixed CFL 3 and 34 for SER. Rerunning the same code gives 265 and 194, so the claimed factor of 17 is withdrawn.
+
+With $p=1$, a starting CFL of 1 and a cap of 1e5, the CFL reaches the ceiling when the residual ratio hits 1e-5. In this run that happens only at the last step, 194, so the 1e5 cap has almost no effect.
 
 ## Related reading
 

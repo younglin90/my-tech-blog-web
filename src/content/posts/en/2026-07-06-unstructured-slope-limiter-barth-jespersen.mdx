@@ -1,17 +1,17 @@
 ---
 title: "Barth–Jespersen and Venkatakrishnan: scalar slope limiting"
 date: 2026-07-06
-updated: 2026-10-19
-description: "A linear reconstruction can exceed neighboring scalar values; two limiter formulations illustrate bounds and smoothness."
+updated: 2026-12-22
+description: "On one advection problem Barth–Jespersen holds the range, while Venkatakrishnan with K=0.3 still dips to -0.1004. The runs measure how K sets the threshold."
 tags: ["FVM", "Slope-Limiter", "Unstructured-Grid", "Barth-Jespersen", "Venkatakrishnan"]
 draft: false
-takeaway: "Unlimited advection bottoms at -0.0417. A limiter brings the floor back to zero, but the same clip can stall the residual."
+takeaway: "With K=0.3 the Venkatakrishnan limiter is almost switched off on this problem. The minimum is -0.1382 unlimited, -0.1004 at K=0.3 and -0.0040 at K=0.01."
 ---
 
 import { LimiterReconstructionLab } from '@/components/post-viz/2026-07-06-unstructured-slope-limiter-barth-jespersen/LimiterReconstructionLab'
 import { LimitedAdvectionRace } from '@/components/post-viz/2026-07-06-unstructured-slope-limiter-barth-jespersen/LimitedAdvectionRace'
 
-An affine approximation can reproduce measured scalar values and still leave their range somewhere outside the sampled region. This article introduces slope limiting through a scalar educational example, not a verified case of a physical solver failure.
+A linear reconstruction inside a cell can leave the range its neighbors hold. A limiter shaves the slope to prevent that. Here two limiters run on the same one-dimensional advection problem and the output shows how well each one holds the range. The code is a scalar 1D test, not a validation on unstructured meshes or for systems of equations.
 
 ## Reconstruction invents extrema that were never there
 
@@ -85,26 +85,24 @@ $$
 \epsilon^2=(K\,\Delta x)^3
 $$
 
-$K$ is the tuning parameter and $\Delta x$ is the mesh size. When the variation is smaller than $\epsilon$, $\phi_f\to 1$ and the limiter switches off. Raise $K$ and the threshold rises, so the limiter lets go over a wider region. Too large, and the wiggles beside a shock slip through. Send $K$ to 0 and the function returns to Barth–Jespersen.
+$K$ is the tuning parameter and $\Delta x$ is the mesh size. When the variation is smaller than $\epsilon$, $\phi_f\to 1$ and the limiter switches off. Raise $K$ and the threshold rises, so the limiter lets go over a wider region. Too large, and the wiggles beside a shock slip through. Send $K$ to 0 and the threshold disappears, so every cell is limited. That still does not reproduce Barth–Jespersen: the two differ where the reconstruction touches the bound, as shown next.
 
 The code treats the cell size as 1 and sets $\epsilon^2=K^3$. At the default $K=0.3$, $\epsilon^2=0.027$. With $\epsilon=0$ and $\Delta_+=\Delta_-=\Delta$, right where the reconstruction lands exactly on the allowed bound, the rational function equals $(3\Delta^2)/(4\Delta^2)=3/4$. Barth–Jespersen would return $\phi_f=1$ at that same point. Venkatakrishnan drops a quarter of the slope before the face ever touches the bound. That is why the corner goes blunt one step early.
 
-The range written down as common practice runs from $K\approx 0.1$ to $K\approx 5$. Plug those ends into the code's $\epsilon^2=K^3$ and you get 0.001 and 125. The threshold ratio is 125,000. A small move in $K$ is cubed, so the set of cells excused as smooth grows fast. Drop $K$ below 0.1 and $\epsilon^2$ is effectively 0, which brings Barth–Jespersen's kink back.
+The range written down as common practice runs from $K\approx 0.1$ to $K\approx 5$. Plug those ends into the code's $\epsilon^2=K^3$ and you get 0.001 and 125. The threshold ratio is 125,000. A small move in $K$ is cubed, so the set of cells excused as smooth grows fast. Drop $K$ to 0.01 and $\epsilon^2$ is $10^{-6}$, so the limiter is on almost everywhere.
 
 In the figure above, turn Venkatakrishnan on and move $K$. Φ slides, with no stair steps.
 
-## Python — racing three limiters on scalar advection
+## Python: comparing the limiters on scalar advection
 
-Periodic boundaries. A square wave and a Gaussian bump advect together. Unlimited (Fromm), Barth–Jespersen, and Venkatakrishnan run side by side. Watch the final minimum. Below zero means a fake trough of that depth.
+Periodic boundaries. A square wave and a Gaussian bump advect together. The runs are unlimited (Fromm), Barth–Jespersen, and Venkatakrishnan with $K$ set to 0.3, 0.1, 0.01 and 0. A minimum below zero is a fake trough of that depth. $L_1$ is the mean error against the exact profile shifted by 64 cells.
 
 The cell slope is $s=(u_{i+1}-u_{i-1})/2$. The face sees the increment $0.5s$, so a neighbor difference of 1 gives $s=1/2$ and a face increment of 0.25. If that 0.25 exceeds the allowed headroom, Φ drops below 1. A one-dimensional central difference only sees the left and right neighbors. On an unstructured cell the weights that build the same gradient are a different choice, the one [moving least squares refits cell by cell](/en/posts/2026-06-01-mls-meshless-gradient-reconstruction/). The limiter attaches after that gradient exists.
 
 ```python
 import numpy as np
 
-A linear reconstruction of cell averages can produce a face value outside the neighboring interval. Barth–Jespersen and Venkatakrishnan illustrate different approaches to bounding slopes.
-
-The extrema in the example are not independently reproduced measurements. The code is a one-dimensional scalar illustration, not a verification on an unstructured mesh or a demonstration of accuracy for a system of equations.
+NX, A, CFL = 200, 1.0, 0.4
 dx = 1.0 / NX
 dt = CFL * dx / A
 
@@ -140,7 +138,7 @@ def venkatakrishnan_phi(u, s, K=0.3):
         d = np.where(du > 0, umax - u, umin - u)
         num = (d * d + eps2) * du + 2 * du * du * d
         den = d * d + 2 * du * du + d * du + eps2
-        f = np.where(np.abs(du) < 1e-12, 1.0, num / (du * den))
+        f = np.divide(num, du * den, out=np.ones_like(u), where=np.abs(du) >= 1e-12)
         phi = np.minimum(phi, f)
     return np.clip(phi, 0.0, 1.0)
 
@@ -158,13 +156,15 @@ def advance_muscl(u, limiter):         # SSP-RK2
     return 0.5 * (u + u1 + dt * k2)
 
 def run_limiter_race(steps=160):
-    fields = {"none": init_profile(), "bj": init_profile(), "venk": init_profile()}
-    lims = {"none": None, "bj": barth_jespersen_phi, "venk": venkatakrishnan_phi}
-    for _ in range(steps):
-        for k in fields:
-            fields[k] = advance_muscl(fields[k], lims[k])
-    for k, u in fields.items():
-        print(f"{k:5s}  min={u.min():+.4f}  max={u.max():.4f}")
+    exact = np.roll(init_profile(), int(round(CFL * steps)))   # exact solution: shifted by 64 cells
+    lims = {"none": None, "bj": barth_jespersen_phi}
+    for K in (0.3, 0.1, 0.01, 0.0):
+        lims[f"venk K={K}"] = lambda u, s, K=K: venkatakrishnan_phi(u, s, K)
+    for name, limiter in lims.items():
+        u = init_profile()
+        for _ in range(steps):
+            u = advance_muscl(u, limiter)
+        print(f"{name:<11s} min={round(u.min(), 4) + 0.0:.4f}  max={u.max():.4f}  L1={np.abs(u - exact).mean():.4f}")
 
 run_limiter_race()
 ```
@@ -172,14 +172,21 @@ run_limiter_race()
 The run prints this.
 
 ```text
-none   min=-0.0417  max=1.0231
-bj     min=+0.0000  max=1.0000
-venk   min=-0.0004  max=1.0009
+none        min=-0.1382  max=1.1382  L1=0.0274
+bj          min=0.0000  max=1.0000  L1=0.0193
+venk K=0.3  min=-0.1004  max=1.1004  L1=0.0266
+venk K=0.1  min=-0.0536  max=1.0536  L1=0.0256
+venk K=0.01 min=-0.0040  max=1.0040  L1=0.0235
+venk K=0.0  min=0.0000  max=1.0000  L1=0.0234
 ```
 
 <LimitedAdvectionRace />
 
-The unlimited minimum, -0.0417, is how far a square wave of height 1 was dug below zero. The maximum, 1.0231, is the overshoot above that same height. Barth–Jespersen pins min and max to $[0,1]$. Venkatakrishnan's minimum, -0.0004, is about 1/104 of that trough. The amount above 1 shrinks from 0.0231 to 0.0009.
+Unlimited reconstruction leaves the range by 0.1382 below 0 and 0.1382 above 1. Barth–Jespersen holds $[0,1]$ and also has the smallest $L_1$ error, 0.0193.
+
+For Venkatakrishnan, $K$ decides the outcome. At $K=0.3$ the minimum is -0.1004, close to the unlimited run. With $\epsilon^2=0.027$ the threshold is $\epsilon\approx 0.16$. Once a unit jump has spread over several cells, the difference per cell is comparable to that threshold and the limiter lets go. At $K=0.1$ a dip of 0.0536 remains, and it takes $K=0.01$ to bring it to 0.0040. $K=0$ holds the range but its $L_1$ error, 0.0234, is larger than Barth–Jespersen's, because it discards an extra quarter of the slope where the reconstruction touches the bound.
+
+Slide $K$ in the figure from 0.3 to 0 and the yellow curve peels away from the red one and settles on zero. In this test, smoothness is paid for with excursions outside the range. An earlier version listed a minimum of -0.0004 at $K=0.3$; this code does not produce that value.
 
 Distance traveled in 160 steps is $A \cdot dt \cdot 160$. With $dx=1/200$ and CFL 0.4, $dt=0.002$, so the distance is 0.32. That is 64 cells out of 200. The square-wave interval $(0.1, 0.3)$ moves to $(0.42, 0.62)$, and the Gaussian center 0.65 arrives at 0.97. Both structures move at the same speed, so their relative placement holds. The printed min and max are not a collision. Each edge produced its own number. The square wave's length, 0.2, is 40 cells. The Gaussian scale 0.06 is 12 cells. A few cells near those edges set the min and the max.
 

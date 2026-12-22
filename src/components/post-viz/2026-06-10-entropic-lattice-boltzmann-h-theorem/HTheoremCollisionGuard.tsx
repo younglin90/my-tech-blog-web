@@ -40,7 +40,7 @@ function solveAlpha(f: number[], fe: number[]): number {
 
 export function HTheoremCollisionGuard() {
   const ref = useRef<HTMLCanvasElement>(null)
-  const [shear, setShear] = useState(0.07)
+  const [shear, setShear] = useState(0.1)
 
   useEffect(() => {
     const c = ref.current
@@ -52,10 +52,8 @@ export function HTheoremCollisionGuard() {
 
     const fe0 = feq9(1, 0, 0)
     const f = fe0.slice()
-    f[1] += shear
-    f[3] -= shear
-    f[5] += 0.5 * shear
-    f[7] -= 0.5 * shear
+    f[1] += shear // raise f1 and f3 together: normal stress, zero momentum
+    f[3] += shear
     let rho = 0
     let mx = 0
     let my = 0
@@ -71,7 +69,7 @@ export function HTheoremCollisionGuard() {
     const Hpre = hOf(f)
     const Hbgk = hOf(fbgk)
     const Hent = hOf(fent)
-    const violated = Hbgk > Hpre + 1e-12
+    const violated = fbgk.some((v) => v < 0) || Hbgk > Hpre + 1e-12
 
     ctx.fillStyle = '#0b1626'
     ctx.fillRect(0, 0, Wd, Hd)
@@ -106,7 +104,9 @@ export function HTheoremCollisionGuard() {
     ctx.fillText(`H_pre = ${Hpre.toFixed(6)}`, 30, Hd - 46)
     ctx.fillStyle = violated ? '#f87171' : '#94a3b8'
     ctx.fillText(
-      `H_BGK = ${Hbgk.toFixed(6)}  ${violated ? '▲ H increased — H-theorem violated' : '(below H_pre, ok)'}`,
+      fbgk.some((v) => v < 0)
+        ? 'H_BGK undefined: a population is negative'
+        : `H_BGK = ${Hbgk.toFixed(6)}  ${violated ? '▲ above H_pre' : '= H_pre'}`,
       30,
       Hd - 28,
     )
@@ -137,11 +137,11 @@ export function HTheoremCollisionGuard() {
           color: 'var(--text)',
         }}
       >
-        <label>Non-equilibrium shear: {shear.toFixed(3)}</label>
+        <label>Normal-stress perturbation: {shear.toFixed(3)}</label>
         <input
           type="range"
           min={0}
-          max={0.2}
+          max={0.3}
           step={0.005}
           value={shear}
           onChange={(e) => setShear(parseFloat(e.target.value))}
@@ -149,10 +149,9 @@ export function HTheoremCollisionGuard() {
         />
       </div>
       <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>
-        Both panels show post-collision populations. The entropic collision lands exactly on
-        the equal-entropy point, so H_ent = H_pre. Fixed-α BGK misses it; once the
-        non-equilibrium part grows, BGK over-shoots and H actually increases — a violated
-        discrete H-theorem, which is the seed of low-viscosity blow-up.
+        Both panels show post-collision populations at β = 1. The entropic collision lands on the
+        equal-entropy point, so H_ent = H_pre. With this perturbation BGK at α = 2 ends slightly
+        above H_pre. Past 0.2 the two raised populations turn negative and H is no longer defined.
       </p>
     </div>
   )

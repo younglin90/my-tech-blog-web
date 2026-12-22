@@ -29,13 +29,12 @@ export function EntropicAlphaSolver() {
     const Wd = canvas.width
     const Hd = canvas.height
 
-    // Build a non-equilibrium state: equilibrium plus a shear-like perturbation.
-    const feq = feqRest()
-    const f = feq.slice()
+    // Non-equilibrium state at rest: raise f1 and f3 together (normal stress).
+    // Mass becomes 1 + 2*amp and momentum stays zero, so feq = rho * W.
+    const f = feqRest()
     f[1] += amp
-    f[3] -= amp
-    f[5] += 0.5 * amp
-    f[7] -= 0.5 * amp
+    f[3] += amp
+    const feq = feqRest().map((w) => w * (1 + 2 * amp))
     const d = feq.map((v, i) => v - f[i]) // direction toward equilibrium
     const H0 = hFunc(f)
     const G = (a: number) => hFunc(f.map((v, i) => v + a * d[i])) - H0
@@ -163,7 +162,7 @@ export function EntropicAlphaSolver() {
         <input
           type="range"
           min={0}
-          max={0.18}
+          max={0.3}
           step={0.005}
           value={amp}
           onChange={(e) => setAmp(parseFloat(e.target.value))}
@@ -171,10 +170,9 @@ export function EntropicAlphaSolver() {
         />
       </div>
       <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>
-        The yellow dot is the non-trivial root α* where the discrete H-function returns to
-        its pre-collision value. Near equilibrium α* ≈ 2, which is exactly standard BGK.
-        Push the perturbation up and α* drifts away from 2 — that gap is the entropic
-        correction BGK ignores.
+        The yellow dot is the non-trivial root α*, where the discrete H-function returns to its
+        pre-collision value. Near equilibrium α* ≈ 2, which is standard BGK. Raise the
+        perturbation and α* moves below 2.
       </p>
     </div>
   )
