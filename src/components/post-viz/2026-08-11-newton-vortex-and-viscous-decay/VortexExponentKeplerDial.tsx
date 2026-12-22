@@ -131,7 +131,7 @@ export function VortexExponentKeplerDial() {
       ctx.fill()
 
       text('material spoke, released straight at t = 0', DX, DY - 26, '#e2e8f0', 'bold 13px ui-monospace, monospace')
-      text('amber dots = one marker per ring   rings at r/R = 0.24 ... 0.88', DX, DY - 10, '#64748b')
+      text('amber dots: one marker per ring', DX, DY - 10, '#64748b')
 
       // how many turns the innermost ring gained on the outermost one
       const turns =
@@ -238,7 +238,7 @@ export function VortexExponentKeplerDial() {
     fontSize: 12,
     border: '1px solid rgba(148,163,184,0.35)',
     background: active ? col : 'transparent',
-    color: active ? '#08111f' : '#cbd5e1',
+    color: active ? '#08111f' : '#64748b',
     fontWeight: active ? 700 : 400,
     fontFamily: 'ui-monospace, monospace',
   })

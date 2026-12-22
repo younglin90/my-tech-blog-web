@@ -168,7 +168,7 @@ export function Slider({
 }) {
   return (
     <label style={{ display: 'block', fontSize: 13, flex: '1 1 220px' }}>
-      {label}: <strong style={{ fontFamily: FONT }}>{show ?? value}</strong>
+      {label}: <strong style={{ fontFamily: FONT, color: '#f8fafc' }}>{show ?? value}</strong>
       <input
         type="range"
         aria-label={label}
