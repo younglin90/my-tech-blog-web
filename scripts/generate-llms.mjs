@@ -12,13 +12,13 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { PUBLIC_LOCALES as LOCALES, dropHeldLinksFromMarkdown } from './lib/publication.mjs'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { SERIES, resolveSeries } from '../src/lib/series-rules.mjs'
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? process.env.SITE_URL ?? 'https://cfdblog.cc').replace(/\/$/, '')
-const LOCALES = ['ko', 'en', 'ja', 'zh', 'es']
 const HREFLANG = {
   ko: 'ko-KR',
   en: 'en-US',
@@ -111,7 +111,7 @@ function mdxToCleanMarkdownBody(raw, locale, slug) {
   const withoutFrontmatter = (raw ?? '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
 
   // 코드 펜스 내부는 건드리지 않도록 분할 처리한다.
-  const segments = withoutFrontmatter.split(/(```[\s\S]*?```)/g)
+  const segments = dropHeldLinksFromMarkdown(withoutFrontmatter).split(/(```[\s\S]*?```)/g)
   const processed = segments.map((seg, idx) => {
     if (idx % 2 === 1) return seg // fenced code block 그대로 보존
     return seg
@@ -392,10 +392,12 @@ const featuredPosts = featuredSlugs.map((s) => enBySlug.get(s)).filter(Boolean)
 const recentPosts = enPosts.filter((p) => !featuredSlugs.includes(postSlug(p))).slice(0, 30)
 const featuredCalcs = calculators.filter((c) => featuredCalcSlugs.includes(c.slug))
 
+const LANGUAGE_IN_ENGLISH = { ko: 'Korean', en: 'English', ja: 'Japanese', zh: 'Simplified Chinese', es: 'Spanish' }
+
 const rootLlms = [
   `# Younglin's CFD Blog (cfdblog.cc)`,
   '',
-  `> Multilingual computational fluid dynamics (CFD) research and engineering journal by Young-Lin Yoo. Publishes derivations, stability/accuracy analyses, executed Python verification scripts with stdout benchmarks, and interactive browser simulations across 5 languages (Korean, English, Japanese, Simplified Chinese, and Spanish).`,
+  `> Computational fluid dynamics (CFD) research and engineering journal by Young-Lin Yoo. Publishes derivations, stability/accuracy analyses, executed Python verification scripts with stdout benchmarks, and interactive browser simulations in ${LOCALES.map((l) => LANGUAGE_IN_ENGLISH[l]).join(', ')}.`,
   '',
   `Every indexed technical article is available both as an interactive HTML page (\`/{locale}/posts/{slug}/\`) and as a lossless Markdown mirror preserving raw LaTeX equations and verified Python code (\`/{locale}/posts/{slug}/index.md\`).`,
   '',
@@ -407,9 +409,9 @@ const rootLlms = [
   `- [Full Technical Corpus (llms-full.txt)](${SITE_URL}/llms-full.txt): Complete clean Markdown text, LaTeX equations, Python verification scripts, and stdout benchmarks for all ${enPosts.length} verified CFD articles.`,
   `- [English Directory (llms-en.txt)](${SITE_URL}/llms-en.txt): Complete catalog of all ${enPosts.length} articles by series and ${calculators.length} CFD calculators in English.`,
   `- [한국어 디렉토리 (llms-ko.txt)](${SITE_URL}/llms-ko.txt): 한국어 원문 기술 아티클 ${enPosts.length}편 및 계산기 도구 전체 카탈로그.`,
-  `- [日本語ディレクトリ (llms-ja.txt)](${SITE_URL}/llms-ja.txt): 日本語版の全技術記事・CFD計算ツール一覧。`,
-  `- [中文目录 (llms-zh.txt)](${SITE_URL}/llms-zh.txt): 简体中文版全部 CFD 技术文章与计算器目录。`,
-  `- [Directorio en Español (llms-es.txt)](${SITE_URL}/llms-es.txt): Catálogo completo de artículos técnicos y calculadoras CFD en español.`,
+  ...(LOCALES.includes('ja') ? [`- [日本語ディレクトリ (llms-ja.txt)](${SITE_URL}/llms-ja.txt): 日本語版の全技術記事・CFD計算ツール一覧。`] : []),
+  ...(LOCALES.includes('zh') ? [`- [中文目录 (llms-zh.txt)](${SITE_URL}/llms-zh.txt): 简体中文版全部 CFD 技术文章与计算器目录。`] : []),
+  ...(LOCALES.includes('es') ? [`- [Directorio en Español (llms-es.txt)](${SITE_URL}/llms-es.txt): Catálogo completo de artículos técnicos y calculadoras CFD en español.`] : []),
   '',
   `## Verification Datasets & Core Hubs`,
   '',
@@ -484,6 +486,6 @@ for (const p of enPosts) {
 writeFileSync(join(OUT_DIR, 'llms-full.txt'), fullBlocks.join('\n'), 'utf-8')
 
 console.log(
-  `✅ GEO corpus: out/llms.txt, out/llms-{ko,en,ja,zh,es}.txt, out/llms-full.txt, ` +
-    `${mdMirrorsWritten * 2} article mirrors, ${toolMirrorsWritten} calculator specs, and 5 glossary dictionaries (.md)`,
+  `✅ GEO corpus: out/llms.txt, out/llms-{${LOCALES.join(',')}}.txt, out/llms-full.txt, ` +
+    `${mdMirrorsWritten * 2} article mirrors, ${toolMirrorsWritten} calculator specs, and ${LOCALES.length} glossary dictionaries (.md)`,
 )

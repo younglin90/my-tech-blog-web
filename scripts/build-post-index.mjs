@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveSeries } from '../src/lib/series-rules.mjs'
+import { PUBLIC_LOCALES, isHeldPost } from './lib/publication.mjs'
 
 const POSTS_ROOT = join(process.cwd(), 'src/content/posts')
 const LOCALES = ['ko', 'en', 'ja', 'zh', 'es']
@@ -114,7 +115,8 @@ items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
 // rag-index.json 4개 파일이 매번 더티해져서, 커밋할 게 없는데 작업 트리가 더러워진다.
 // 콘텐츠에서 유도하면 같은 입력 → 같은 출력(재현 가능한 빌드)이 되고,
 // 푸터가 보여주려던 freshness 신호도 그대로 유지된다.
-const publishedItems = items.filter(item => !item.draft)
+// 보류한 글과 비공개 언어는 5개 언어 짝 검사까지만 하고 공개 색인에는 넣지 않는다.
+const publishedItems = items.filter(item => !item.draft && PUBLIC_LOCALES.includes(item.locale) && !isHeldPost(item.slug))
 const newestDate = publishedItems.reduce((acc, it) => (it.date > acc ? it.date : acc), '')
 const out = {
   meta: {

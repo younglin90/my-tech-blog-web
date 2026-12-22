@@ -118,7 +118,7 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
     correctionsPolicy: `${SITE_URL}/${loc}/about/#reading-and-corrections`,
   }
 
-  // WebSite 노드는 사이트에 하나뿐이다. 지원 5개 언어를 배열로 명시하고 도구 검색 엔드포인트를 연결한다.
+  // WebSite 노드는 사이트에 하나뿐이다. 공개 언어를 배열로 명시하고 도구 검색 엔드포인트를 연결한다.
   const websiteJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebSite',

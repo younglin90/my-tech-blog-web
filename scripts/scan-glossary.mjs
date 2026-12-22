@@ -4,6 +4,7 @@
 
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isHeldPost } from './lib/publication.mjs'
 
 const SRC = 'source-docs/glossary.yaml'
 const I18N = 'source-docs/glossary-i18n.json'
@@ -789,6 +790,7 @@ function loadPosts() {
     const parsed = parseFrontmatter(raw)
     if (!parsed || parsed.draft) continue
     const slug = file.replace(/\.mdx$/, '')
+    if (isHeldPost(slug)) continue
     const text = [parsed.title, parsed.description, parsed.tags.join(' '), stripMdx(parsed.body)].join('\n')
     posts.push({ slug, title: parsed.title, date: parsed.date, tags: parsed.tags, text })
   }

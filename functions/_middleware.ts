@@ -1,8 +1,11 @@
 // Cloudflare Pages middleware: 첫 방문 시 자동 locale redirect.
 // 우선순위: cookie(locale) > Accept-Language > cf-ipcountry > 'en'
 
-const LOCALES = ['ko', 'en', 'ja', 'zh', 'es'] as const
-type Locale = (typeof LOCALES)[number]
+import { publicLocales } from '../src/lib/publication.json'
+
+type Locale = 'ko' | 'en' | 'ja' | 'zh' | 'es'
+// 공개하지 않는 언어(src/lib/publication.json)는 고르지 않는다. 남는 방문자는 'en'으로 간다.
+const isPublic = (l: string | null | undefined): l is Locale => !!l && publicLocales.includes(l)
 
 // ISO 3166-1 alpha-2 country code → site locale 매핑.
 // 매핑 안 된 국가는 Accept-Language로 fallback (그것도 없으면 'en').
@@ -37,14 +40,14 @@ const COUNTRY_TO_LOCALE: Record<string, Locale> = {
 
 function pickByCountry(country: string | undefined): Locale | null {
   if (!country) return null
-  return COUNTRY_TO_LOCALE[country.toUpperCase()] ?? null
+  const locale = COUNTRY_TO_LOCALE[country.toUpperCase()]
+  return isPublic(locale) ? locale : null
 }
 
 function pickByAcceptLanguage(accept: string | null): Locale | null {
   if (!accept) return null
   const lang = accept.toLowerCase().slice(0, 2)
-  if ((LOCALES as readonly string[]).includes(lang)) return lang as Locale
-  return null
+  return isPublic(lang) ? lang : null
 }
 
 interface Env {
@@ -127,7 +130,7 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
 
   // 루트(/) 또는 알 수 없는 경로 → 적절한 locale로 redirect
   const cookieMatch = (request.headers.get('cookie') ?? '').match(/(?:^|;\s*)locale=(ko|en|ja|zh|es)/)
-  const cookieLocale = cookieMatch?.[1] as Locale | undefined
+  const cookieLocale = isPublic(cookieMatch?.[1]) ? cookieMatch[1] : undefined
 
   const cf = (request as unknown as { cf?: { country?: string } }).cf
   const country = cf?.country

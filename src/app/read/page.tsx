@@ -86,13 +86,7 @@ function ReadContent() {
         {post.tags.length > 0 && (
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {post.tags.map((tag) => (
-              <Link
-                key={tag}
-                href={`/${locale}/tags/${encodeURIComponent(tag)}`}
-                className="tag-pill"
-              >
-                {tag}
-              </Link>
+              <span key={tag} className="tag-pill">{tag}</span>
             ))}
           </div>
         )}

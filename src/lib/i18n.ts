@@ -4,9 +4,13 @@ import en from '@/i18n/en.json'
 import ja from '@/i18n/ja.json'
 import zh from '@/i18n/zh.json'
 import es from '@/i18n/es.json'
+import { publicLocales } from '@/lib/publication.json'
 
-export const LOCALES = ['ko', 'en', 'ja', 'zh', 'es'] as const
-export type Locale = (typeof LOCALES)[number]
+/** 번역 파일이 있는 모든 언어 */
+export const ALL_LOCALES = ['ko', 'en', 'ja', 'zh', 'es'] as const
+export type Locale = (typeof ALL_LOCALES)[number]
+/** 실제로 공개하는 언어 (src/lib/publication.json) */
+export const LOCALES: readonly Locale[] = ALL_LOCALES.filter((l) => publicLocales.includes(l))
 export const DEFAULT_LOCALE: Locale = 'ko'
 
 const dict: Record<Locale, Record<string, string>> = { ko, en, ja, zh, es }

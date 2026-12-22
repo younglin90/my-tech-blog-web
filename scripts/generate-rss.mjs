@@ -1,11 +1,11 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
+import { PUBLIC_LOCALES as LOCALES } from './lib/publication.mjs'
 import { join } from 'path'
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? process.env.SITE_URL ?? 'https://cfdblog.cc').replace(/\/$/, '')
 const HOST = new URL(SITE_URL).hostname
 const NOREPLY_EMAIL = `noreply@${HOST}`
 const SITE_TITLE = "Younglin's CFD Blog"
-const LOCALES = ['ko', 'en', 'ja', 'zh', 'es']
 
 const LOCALE_META = {
   ko: { iso: 'ko-KR', desc: 'CFD 엔지니어를 위한 기술 저널 — 수식, 코드, 인터랙티브 시각화', editor: '유영린 (Young-Lin Yoo)' },
@@ -147,7 +147,7 @@ for (const locale of LOCALES) {
   writeFileSync(join(outDir, jsonName), generateJsonFeed(posts, locale))
 }
 
-console.log(`Generated: out/feed.xml, out/feed.json + per-locale feeds (en, ja, zh, es)`)
+console.log(`Generated: out/feed.xml, out/feed.json + per-locale feeds (${LOCALES.join(', ')})`)
 
 // sitemap index — Next.js generateSitemaps()는 /sitemap/{id}.xml만 생성하고
 // 정적 export 환경에서는 root /sitemap.xml 인덱스를 만들지 않음. 수동 생성.
@@ -178,4 +178,4 @@ ${LOCALES.map((l) => `  <sitemap>
   </sitemap>`).join('\n')}
 </sitemapindex>`
 writeFileSync(join(outDir, 'sitemap.xml'), sitemapIndex)
-console.log(`Generated: out/sitemap.xml (index of 5 per-locale sitemaps with content-derived lastmod)`)
+console.log(`Generated: out/sitemap.xml (index of ${LOCALES.length} per-locale sitemaps with content-derived lastmod)`)

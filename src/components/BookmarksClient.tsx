@@ -210,9 +210,7 @@ export function BookmarksClient({ posts }: BookmarksClientProps) {
                 {post.tags.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {post.tags.slice(0, 4).map((tag) => (
-                      <Link key={tag} href={`/${locale}/tags/${encodeURIComponent(tag)}`} className="tag-pill-sm">
-                        {tag}
-                      </Link>
+                      <span key={tag} className="tag-pill-sm">{tag}</span>
                     ))}
                   </div>
                 )}

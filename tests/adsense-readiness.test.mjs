@@ -6,6 +6,10 @@ const root = new URL('../', import.meta.url)
 const read = path => readFileSync(new URL(path, root), 'utf8')
 const curation = JSON.parse(read('src/components/featured-cfd.json'))
 const locales = ['ko', 'en', 'ja', 'zh', 'es']
+// 빌드 산출물 검사는 공개 언어·공개 글만 본다 (src/lib/publication.json).
+const publication = JSON.parse(read('src/lib/publication.json'))
+const publicLocales = publication.publicLocales
+const held = new Set(Object.keys(publication.heldPosts))
 const retiredContent = JSON.parse(read('src/lib/retired-content.json'))
 const retiredPosts = new Set([...Object.keys(retiredContent.posts), ...retiredContent.retiredWithoutReplacement])
 
@@ -38,7 +42,7 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     const publisher = ads.match(/^google\.com, (pub-\d{16}), DIRECT, f08c47fec0942fa0\s*$/)?.[1]
     assert.ok(publisher, 'missing authorized ads.txt record')
     const ownership = `<meta name="google-adsense-account" content="ca-${publisher}"`
-    for (const locale of locales) {
+    for (const locale of publicLocales) {
       const home = read(`out/${locale}/index.html`)
       assert.ok(home.includes('id="featured-cfd-title"'), locale)
       assert.ok(home.includes(`href="/${locale}/about/#editorial-practice"`), locale)
@@ -128,18 +132,16 @@ test('depth audit covers each baseline topic once without pretending locale vers
 })
 
 if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
-  test('archive distinguishes concept notes from technical articles while preserving public links', () => {
+  test('archive lists every published article and none that is retired or held', () => {
     const baseline = JSON.parse(read('docs/editorial-audit-baseline.json'))
-    for (const locale of locales) {
+    for (const locale of publicLocales) {
       const page = read(`out/${locale}/posts/index.html`)
       assert.ok(page.includes('id="articles"'), locale)
-      assert.ok(page.includes('id="notes"'), locale)
       const translations = JSON.parse(read(`src/i18n/${locale}.json`))
       assert.ok(page.includes(translations['archive.technicalArticles']), locale)
-      assert.ok(page.includes(translations['archive.conceptNotes']), locale)
       for (const post of baseline) {
         if (!post.published) continue
-        if (retiredPosts.has(post.slug)) {
+        if (retiredPosts.has(post.slug) || held.has(post.slug)) {
           assert.ok(!page.includes(`href="/${locale}/posts/${post.slug}/"`), post.slug)
           continue
         }
@@ -189,7 +191,7 @@ test('tag filters do not compete with substantive reader resources in search ind
 
 if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
   test('reader-visible editorial and correction links, privacy and ownership are present in every locale', () => {
-    for (const locale of locales) {
+    for (const locale of publicLocales) {
       const home = read(`out/${locale}/index.html`)
       const about = read(`out/${locale}/about/index.html`)
       const privacy = read(`out/${locale}/privacy/index.html`)
@@ -241,7 +243,7 @@ test('verification lab publishes one executed dataset, localized explanations, a
 
 if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
   test('verification lab is statically reachable and cross-linked in every locale', () => {
-    for (const locale of locales) {
+    for (const locale of publicLocales) {
       const page = read(`out/${locale}/verification/index.html`)
       const sitemap = read(`out/sitemap/${locale}.xml`)
       const home = read(`out/${locale}/index.html`)
@@ -277,7 +279,7 @@ test('only audited retired pages are withdrawn and redirects retain the matching
 
 if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root))) {
   test('retired posts and tool aliases are absent from static output and sitemap', () => {
-    for (const locale of locales) {
+    for (const locale of publicLocales) {
       const sitemap = read(`out/sitemap/${locale}.xml`)
       const index = JSON.parse(read('out/post-index.json'))
       for (const slug of retiredPosts) {
@@ -298,7 +300,7 @@ test('ads.txt is a committed static asset, not only a build artifact', () => {
   assert.match(read('scripts/write-ads-txt.mjs'), /public\/ads\.txt/)
 })
 
-test('concept notes stay public but leave the index to technical articles', () => {
+test('a concept note, if published again, still stays out of the index', () => {
   assert.match(read('src/app/[locale]/posts/[slug]/page.tsx'), /post\.noindex \|\| post\.editorialOnly/)
   assert.match(read('src/app/sitemap.ts'), /post\?\.noindex \|\| post\?\.editorialOnly/)
 })

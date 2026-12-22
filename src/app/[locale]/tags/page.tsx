@@ -5,7 +5,7 @@ import { TagsClient } from './TagsClient'
 import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternates, type Locale } from '@/lib/i18n'
 import { SITE_URL } from '@/lib/site'
 import { jsonLdHtml, slash, WEBSITE_ID } from '@/lib/jsonld'
-import { tagFrequency } from '@/lib/tags'
+import { hasTagPage } from '@/lib/tags'
 
 interface TagsPageProps {
   params: Promise<{ locale: string }>
@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: TagsPageProps): Promise<Metad
   const { locale } = await params
   const loc = isLocale(locale) ? (locale as Locale) : 'ko'
   const title = t(loc, 'tags.title')
-  const description = t(loc, 'tags.metaHubDescription', { count: String(tagFrequency(loc).size) })
+  const description = t(loc, 'tags.metaHubDescription', { count: String(getAllTags().length) })
   const url = `${SITE_URL}/${locale}/tags/`
   return {
     title,
@@ -51,7 +51,7 @@ function getAllTags() {
         tagCount[tag] = (tagCount[tag] || 0) + 1
       })
     })
-  return Object.entries(tagCount)
+  return Object.entries(tagCount).filter(([tag]) => hasTagPage(tag))
 }
 
 export default async function TagsPage({ params }: TagsPageProps) {

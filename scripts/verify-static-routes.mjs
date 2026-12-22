@@ -21,10 +21,10 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { PUBLIC_LOCALES as LOCALES } from './lib/publication.mjs'
 import { join } from 'node:path'
 
 const OUT = join(process.cwd(), 'out')
-const LOCALES = ['ko', 'en', 'ja', 'zh', 'es']
 const SITE = 'https://cfdblog.cc'
 
 const errors = []
@@ -38,21 +38,9 @@ for (const f of [
   'opensearch.xml',
   'llms.txt',
   'llms-full.txt',
-  'llms-ko.txt',
-  'llms-en.txt',
-  'llms-ja.txt',
-  'llms-zh.txt',
-  'llms-es.txt',
-  'feed.xml',
-  'feed-en.xml',
-  'feed-ja.xml',
-  'feed-zh.xml',
-  'feed-es.xml',
-  'feed.json',
-  'feed-en.json',
-  'feed-ja.json',
-  'feed-zh.json',
-  'feed-es.json',
+  ...LOCALES.flatMap((l) => (l === 'ko'
+    ? ['llms-ko.txt', 'feed.xml', 'feed.json']
+    : [`llms-${l}.txt`, `feed-${l}.xml`, `feed-${l}.json`])),
   '_redirects',
 ]) {
   if (!existsSync(join(OUT, f))) fail(`필수 파일 없음: out/${f}`)

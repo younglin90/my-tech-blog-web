@@ -7,7 +7,7 @@ import { LOCALES, isLocale, t, SITE_NAMES, OG_LOCALE, HREFLANG, hreflangAlternat
 import { SITE_URL } from '@/lib/site'
 import { ogFallbackImages } from '@/lib/og'
 import { jsonLdHtml, WEBSITE_ID } from '@/lib/jsonld'
-import { postsForLocale } from '@/lib/tags'
+import { hasTagPage, postsForLocale } from '@/lib/tags'
 
 interface TagPageProps {
   params: Promise<{ locale: string; tag: string }>
@@ -60,7 +60,7 @@ export async function generateStaticParams() {
     .filter((post) => !post.draft)
     .forEach((post) => post.tags?.forEach((tag) => tags.add(tag)))
   return LOCALES.flatMap((locale) =>
-    Array.from(tags).map((tag) => ({ locale, tag }))
+    Array.from(tags).filter(hasTagPage).map((tag) => ({ locale, tag }))
   )
 }
 
@@ -120,7 +120,7 @@ export default async function TagPage({ params }: TagPageProps) {
   const relatedTagCounts: Record<string, number> = {}
   posts.forEach((post) => {
     post.tags?.forEach((tg) => {
-      if (tg !== decoded) relatedTagCounts[tg] = (relatedTagCounts[tg] ?? 0) + 1
+      if (tg !== decoded && hasTagPage(tg)) relatedTagCounts[tg] = (relatedTagCounts[tg] ?? 0) + 1
     })
   })
   const relatedTags = Object.entries(relatedTagCounts)
