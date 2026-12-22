@@ -3,11 +3,9 @@
 import * as React from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { Search as SearchIcon } from 'lucide-react'
-import { AnimatePresence, motion } from 'framer-motion'
 import { format, parseISO } from 'date-fns'
 import { localePathPrefix, t } from '@/lib/i18n'
 import { seriesTitle } from '@/lib/series-title'
-import mathManifest from '@/lib/math-manifest.json'
 import { dedupePostsForLocale, loadPostIndexClient, type PostIndexItem } from '@/lib/post-index'
 
 function Highlight({ text, query }: { text: string; query: string }) {
@@ -38,6 +36,8 @@ export function Search() {
   const [indexItems, setIndexItems] = React.useState<PostIndexItem[]>([])
   const [indexLoading, setIndexLoading] = React.useState(false)
   const [indexError, setIndexError] = React.useState<string | null>(null)
+  // 수식 토큰 색인(52KB)은 검색창을 열었을 때만 받는다. 예전에는 모든 페이지의 첫 번들에 들어 있었다.
+  const [mathManifest, setMathManifest] = React.useState<Array<{ slug: string; tokens: string[] }>>([])
   const router = useRouter()
   const pathname = usePathname() ?? '/'
   const { locale } = localePathPrefix(pathname)
@@ -88,6 +88,13 @@ export function Search() {
       .catch((e: unknown) => setIndexError(e instanceof Error ? e.message : 'failed to load index'))
       .finally(() => setIndexLoading(false))
   }, [open, indexItems.length, indexLoading])
+
+  React.useEffect(() => {
+    if (!open || mathManifest.length > 0) return
+    import('@/lib/math-manifest.json')
+      .then((m) => setMathManifest(m.default as Array<{ slug: string; tokens: string[] }>))
+      .catch(() => {})
+  }, [open, mathManifest.length])
 
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -142,11 +149,11 @@ export function Search() {
   const mathSlugs = React.useMemo(() => {
     if (!mathToken) return new Set<string>()
     const set = new Set<string>()
-    for (const entry of mathManifest as Array<{ slug: string; tokens: string[] }>) {
+    for (const entry of mathManifest) {
       if (entry.tokens.some((t) => t.toLowerCase().includes(mathToken))) set.add(entry.slug)
     }
     return set
-  }, [mathToken])
+  }, [mathToken, mathManifest])
 
   const filteredPosts = q
     ? publishedPosts
@@ -225,24 +232,17 @@ export function Search() {
         </span>
       </button>
 
-      <AnimatePresence>
-        {open && (
+      {/* 열림 애니메이션은 CSS로 한다(globals.css .search-backdrop/.search-panel).
+          framer-motion은 이 두 줄의 페이드 때문에 모든 페이지 첫 번들에 40KB(gzip)를 싣고 있었다. */}
+      {open && (
           <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh]">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.6 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
+            <div
               onClick={() => setOpen(false)}
-              className="fixed inset-0"
+              className="search-backdrop fixed inset-0"
               style={{ background: 'var(--on-accent)' }}
             />
-            <motion.div
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.15 }}
-              className="relative w-full max-w-lg overflow-hidden"
+            <div
+              className="search-panel relative w-full max-w-lg overflow-hidden"
               style={{
                 background: 'var(--surface)',
                 border: '1px solid var(--border)',
@@ -446,10 +446,9 @@ export function Search() {
                   )}
                 </div>
               )}
-            </motion.div>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+      )}
     </>
   )
 }

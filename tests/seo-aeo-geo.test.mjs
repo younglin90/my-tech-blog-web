@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import { test } from 'node:test'
 import { extractQaPairs, extractDoiCitations, hasExecutablePython, seoDescription } from '../scripts/lib/clean-body.mjs'
 
@@ -87,6 +88,10 @@ print("ok")
   assert.match(qa[0].answer, /수치 점성이/)
   assert.deepEqual(extractDoiCitations(sampleMdx), ['https://doi.org/10.6108/KSPE.2017.21.5.071'])
   assert.equal(hasExecutablePython(sampleMdx), true)
+
+  // 예산을 넘는 설명에서 첫 문장만 남기면 너무 짧아질 때는 원문을 그대로 둔다 (Google이 픽셀 폭으로 자른다)
+  const koLong = '압력·속도가 균일한 두 기체 계면을 HLLC로 한 주기 이류했다. ρφ 보존은 압력 오차 0.19, φ 이류는 1e-15, MUSCL은 U 재구성 3.7e-3, V 재구성 1e-15였다.'
+  assert.equal(seoDescription(koLong, '', 'ko'), koLong)
 
   const enriched = seoDescription('Short intro sentence.', sampleMdx, 'en')
   assert.ok(enriched.includes('However, this second sentence fits cleanly'), `expected fallback to fitting sentence: ${enriched}`)
@@ -233,6 +238,48 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
       assert.match(desc, /\d{2,}/, `${locale} home description should state the article count`)
       assert.ok(desc.length >= 60, `${locale} home description too short: ${desc}`)
     }
+  })
+
+  test('indexable pages allow large image previews and unlimited snippets; noindex pages do not claim index', () => {
+    const sampleSlug = '2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow'
+    for (const locale of locales) {
+      const html = read(`out/${locale}/posts/${sampleSlug}/index.html`)
+      const robots = [...html.matchAll(/<meta name="robots" content="([^"]+)"/g)].map((m) => m[1])
+      assert.equal(robots.length, 1, `${locale}: exactly one robots meta`)
+      for (const d of ['index', 'follow', 'max-image-preview:large', 'max-snippet:-1']) {
+        assert.ok(robots[0].split(/,\s*/).includes(d), `${locale}: robots missing ${d}: ${robots[0]}`)
+      }
+    }
+    const tagDir = readdirSync(new URL('out/en/tags/', root)).find((d) => !d.endsWith('.html') && d !== 'index.html')
+    const tagHtml = read(`out/en/tags/${tagDir}/index.html`)
+    const tagRobots = [...tagHtml.matchAll(/<meta name="robots" content="([^"]+)"/g)].map((m) => m[1])
+    assert.ok(tagRobots.length >= 1 && tagRobots.every((r) => r.startsWith('noindex')), `tag page robots: ${tagRobots}`)
+    const nf = [...read('out/404.html').matchAll(/<meta name="robots" content="([^"]+)"/g)].map((m) => m[1])
+    assert.ok(nf.length >= 1 && nf.every((r) => r.startsWith('noindex')), `404 robots: ${nf}`)
+  })
+
+  test('article pages stay inside a first-load JavaScript budget and do not ship the glossary or framer-motion', () => {
+    const sampleSlug = '2026-12-16-preconditioned-smoothing-factor-grid-aligned-flow'
+    const html = read(`out/en/posts/${sampleSlug}/index.html`)
+    const srcs = [...new Set([...html.matchAll(/<script src="(\/_next\/static\/chunks\/[^"]+\.js)"/g)].map((m) => m[1]))]
+      .filter((s) => !s.includes('polyfills'))
+    let gz = 0
+    for (const s of srcs) {
+      const body = readFileSync(new URL(`out${decodeURIComponent(s)}`, root))
+      gz += gzipSync(body, { level: 9 }).length
+      const text = body.toString('utf8')
+      assert.ok(!text.includes('Adverse Pressure Gradient'), `${s} ships glossary.json on first load`)
+      assert.ok(!text.includes('framerAppearId'), `${s} ships framer-motion on first load`)
+    }
+    // 2026-12-22 기준 326KB → 이 PR 이후 약 228KB. 다시 늘면 원인을 찾을 수 있게 여유를 둔 상한.
+    assert.ok(gz <= 245 * 1024, `first-load JS ${Math.round(gz / 1024)}KB gz exceeds 245KB budget`)
+  })
+
+  test('IndexNow key file is published at the site root and matches its file name', () => {
+    const keyFile = readdirSync(new URL('public/', root)).find((f) => /^[0-9a-f]{32}\.txt$/.test(f))
+    assert.ok(keyFile, 'missing public/<key>.txt')
+    assert.equal(read(`public/${keyFile}`).trim(), keyFile.replace('.txt', ''))
+    assert.ok(existsSync(new URL(`out/${keyFile}`, root)), 'key file must be in the static export')
   })
 
   test('every indexed technical article across all 5 locales carries a non-empty AEO takeaway', () => {
