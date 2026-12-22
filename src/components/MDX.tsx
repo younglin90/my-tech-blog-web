@@ -7,7 +7,6 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import Image from 'next/image'
 import { CodeBlock } from '@/components/CodeBlock'
-import { Term } from '@/components/Term'
 import { MDXErrorBoundary, withVizBoundary } from '@/components/MDXErrorBoundary'
 
 // Lazy-load heavy interactive components (only used in Wednesday posts)
@@ -25,6 +24,10 @@ const KrylovConvergenceRace = dynamic(() =>
     default: m.KrylovConvergenceRace,
   })),
 )
+
+// <Term>은 용어 사전 전체(glossary.json, gzip 58KB)를 끌고 온다. 2026-12 기준 어떤 글도 <Term>을 쓰지 않는데
+// 모든 글의 첫 번들에 실려 있었다. 쓰는 글에서만 받도록 지연 로드한다(SSR은 그대로라 링크·텍스트는 HTML에 남는다).
+const Term = dynamic(() => import('@/components/Term').then((m) => ({ default: m.Term })))
 
 const displayStyle = { fontFamily: 'var(--font-display)' }
 

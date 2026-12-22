@@ -68,11 +68,15 @@ export function seoDescription(description, raw, locale, takeaway = '') {
     const parts = desc.split(SENTENCE_END)
     if (parts.length < 2) return desc
     let out = ''
+    const gap = locale === 'ja' || locale === 'zh' ? '' : ' '
     for (const p of parts) {
-      const next = out ? `${out} ${p}` : p
+      const next = out ? `${out}${gap}${p}` : p
       if (next.length > budget) break
       out = next
     }
+    // 첫 문장만 예산에 들어가고 그게 너무 짧으면(예: ko 36자) 스니펫 절반을 비워 두게 된다.
+    // 그럴 바엔 원문 전체를 두고 Google이 픽셀 폭에서 자르게 하는 편이 더 많은 정보를 보여 준다.
+    if (out.length < minIdeal) return desc
     return out || desc
   }
 

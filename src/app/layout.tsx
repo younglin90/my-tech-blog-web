@@ -56,6 +56,16 @@ export const metadata: Metadata = {
   creator: 'Young-Lin Yoo',
   publisher: "Younglin's CFD Blog",
   category: 'technology',
+  // 색인 대상 페이지의 기본 robots 지시문. Google은 max-image-preview:large가 없으면 Discover와 검색
+  // 결과에 큰 썸네일을 쓰지 않는다(developers.google.com/search/docs/appearance/google-discover).
+  // max-snippet:-1은 스니펫 길이 상한을 두지 않는다는 뜻이다. noindex 페이지는 자기 robots로 이 값을 통째로 덮는다.
+  robots: {
+    index: true,
+    follow: true,
+    'max-image-preview': 'large',
+    'max-snippet': -1,
+    'max-video-preview': -1,
+  },
   openGraph: {
     title: "Younglin's CFD Blog",
     description: 'Field notes from a compressible multiphase CFD researcher',
