@@ -13,10 +13,10 @@
  */
 
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'node:fs'
+import { PUBLIC_LOCALES as LOCALES } from './lib/publication.mjs'
 import { join } from 'node:path'
 
 const OUT = 'out'
-const LOCALES = ['ko', 'en', 'ja', 'zh', 'es']
 
 function* htmlFiles(dir) {
   for (const name of readdirSync(dir)) {

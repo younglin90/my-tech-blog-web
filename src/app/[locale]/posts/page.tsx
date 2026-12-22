@@ -68,7 +68,7 @@ export default async function ArchivePage({ params }: ArchiveProps) {
   const collections = [
     { key: 'articles', title: t(loc, 'archive.technicalArticles'), posts: posts.filter(p => !p.editorialOnly) },
     { key: 'notes', title: t(loc, 'archive.conceptNotes'), posts: posts.filter(p => p.editorialOnly) },
-  ]
+  ].filter((c) => c.posts.length > 0)
 
   const itemListJsonLd = {
     '@context': 'https://schema.org',
@@ -130,9 +130,11 @@ export default async function ArchivePage({ params }: ArchiveProps) {
         <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>{verification[loc].summary}</p>
       </Link>
 
-      <p className="mb-6 text-sm" style={{ color: 'var(--text-muted)' }}>
-        {t(loc, 'archive.evidenceScope')}
-      </p>
+      {collections.some((c) => c.key === 'notes') && (
+        <p className="mb-6 text-sm" style={{ color: 'var(--text-muted)' }}>
+          {t(loc, 'archive.evidenceScope')}
+        </p>
+      )}
       <nav aria-label={t(loc, 'archive.guideTitle')} className="mb-10 border rounded-lg p-4" style={{ borderColor: 'var(--border)' }}>
         <h2 className="display mb-2 font-semibold">{t(loc, 'archive.guideTitle')}</h2>
         <ul className="m-0 space-y-3 list-none p-0 text-sm">

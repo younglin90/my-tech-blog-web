@@ -16,6 +16,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { PUBLIC_LOCALES as LOCALES, isHeldPost } from './lib/publication.mjs'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -24,7 +25,6 @@ const dryRun = args.includes('--dry-run')
 const [before, after] = args.filter((a) => !a.startsWith('--'))
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://cfdblog.cc').replace(/\/$/, '')
 const HOST = new URL(SITE_URL).hostname
-const LOCALES = ['ko', 'en', 'ja', 'zh', 'es']
 
 const keyFile = readdirSync('public').find((f) => /^[0-9a-f]{32}\.txt$/.test(f))
 if (!keyFile) {
@@ -55,7 +55,7 @@ try {
 const urls = new Set()
 for (const file of changed) {
   const m = file.match(/^src\/content\/posts\/(ko|en|ja|zh|es)\/([^/]+)\.mdx$/)
-  if (!m || !existsSync(file)) continue
+  if (!m || !LOCALES.includes(m[1]) || isHeldPost(m[2]) || !existsSync(file)) continue
   const fm = readFileSync(file, 'utf8').match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ''
   if (/^draft:\s*true/m.test(fm) || /^noindex:\s*true/m.test(fm) || /^editorialOnly:\s*true/m.test(fm)) continue
   // URL의 slug는 파일 이름에서 온다(contentlayer.config.ts). frontmatter의 slug 필드는 날짜가 빠진 옛 값인

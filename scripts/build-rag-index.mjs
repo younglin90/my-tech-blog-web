@@ -9,6 +9,7 @@
 
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isHeldPost } from './lib/publication.mjs'
 
 const DIR = 'src/content/posts/ko'   // ko를 source of truth로 사용 (en bot도 ko 인덱스 참조)
 const OUT = 'src/lib/rag-index.json'
@@ -27,6 +28,7 @@ for (const f of readdirSync(DIR).filter((n) => n.endsWith('.mdx'))) {
   const raw = readFileSync(join(DIR, f), 'utf-8')
   if (/^draft:\s*true/m.test(raw)) continue
   const slug = f.replace(/\.mdx$/, '')
+  if (isHeldPost(slug)) continue
   const titleMatch = raw.match(/^title:\s*"([^"]+)"/m)
   const title = titleMatch ? titleMatch[1] : slug
 

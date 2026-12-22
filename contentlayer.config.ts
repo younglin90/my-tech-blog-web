@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import rehypeKatex from 'rehype-katex'
 import rehypePrettyCode from 'rehype-pretty-code'
 import readingTime from 'reading-time'
+import { EXCLUDED_CONTENT, remarkDropHeldLinks } from './scripts/lib/publication.mjs'
 import { seoDescription, hasExecutablePython, extractDoiCitations, extractQaPairs } from './scripts/lib/clean-body.mjs'
 
 const LOCALE_RE = /^(ko|en|ja|zh|es)\//
@@ -122,9 +123,11 @@ export const Post = defineDocumentType(() => ({
 
 export default makeSource({
   contentDirPath: 'src/content/posts',
+  // 보류한 글과 비공개 언어는 여기서 한 번에 빠진다 (src/lib/publication.json).
+  contentDirExclude: EXCLUDED_CONTENT,
   documentTypes: [Post],
   mdx: {
-    remarkPlugins: [remarkGfm, remarkMath],
+    remarkPlugins: [remarkGfm, remarkMath, remarkDropHeldLinks],
     rehypePlugins: [
       [rehypePrettyCode, { theme: { dark: 'github-dark', light: 'github-light' }, keepBackground: false }],
       rehypeKatex,

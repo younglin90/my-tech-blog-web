@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { LOCALES, DEFAULT_LOCALE, type Locale } from '@/lib/i18n'
+import { LOCALES, DEFAULT_LOCALE, LOCALE_LABELS, isLocale, type Locale } from '@/lib/i18n'
 
 // CF Pages middleware가 우선 처리하지만 정적 fallback으로 client redirect도 둔다.
 // 빌드 시 /index.html로 출력되며 JS 활성화 시 즉시 적절한 locale로 이동한다.
@@ -11,7 +11,7 @@ export function RootRedirect() {
     const cookieLocale = cookieMatch?.[1] as Locale | undefined
 
     let target: Locale = DEFAULT_LOCALE
-    if (cookieLocale) {
+    if (isLocale(cookieLocale)) {
       target = cookieLocale
     } else {
       const lang = (navigator.language || 'en').slice(0, 2).toLowerCase()
@@ -26,8 +26,9 @@ export function RootRedirect() {
       <noscript>
         <p>
           JavaScript is disabled. Choose a language:{' '}
-          <a href="/ko/">한국어</a> · <a href="/en/">English</a> ·{' '}
-          <a href="/ja/">日本語</a> · <a href="/zh/">中文</a> · <a href="/es/">Español</a>
+          {LOCALES.map((l, i) => (
+            <span key={l}>{i > 0 && ' · '}<a href={`/${l}/`}>{LOCALE_LABELS[l]}</a></span>
+          ))}
         </p>
       </noscript>
       <p>Redirecting...</p>

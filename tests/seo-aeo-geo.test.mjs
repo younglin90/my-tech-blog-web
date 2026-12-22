@@ -7,7 +7,7 @@ import { extractQaPairs, extractDoiCitations, hasExecutablePython, seoDescriptio
 
 const root = new URL('../', import.meta.url)
 const read = (p) => readFileSync(new URL(p, root), 'utf8')
-const locales = ['ko', 'en', 'ja', 'zh', 'es']
+const locales = JSON.parse(read('src/lib/publication.json')).publicLocales
 
 const rules = JSON.parse(read('public/_routes.json'))
 const matches = (rule, path) =>
@@ -305,10 +305,10 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     assert.ok(existsSync(new URL(`out/${keyFile}`, root)), 'key file must be in the static export')
   })
 
-  test('every indexed technical article across all 5 locales carries a non-empty AEO takeaway', () => {
+  test('every indexed technical article carries a non-empty AEO takeaway', () => {
     const generated = JSON.parse(read('.contentlayer/generated/Post/_index.json'))
     const indexed = generated.filter((p) => !p.draft && !p.noindex && !p.editorialOnly)
-    assert.ok(indexed.length >= 690)
+    assert.ok(indexed.length >= 90 * locales.length)
     const missing = indexed.filter((p) => !p.takeaway || !String(p.takeaway).trim())
     assert.deepEqual(
       missing.map((p) => `${p.locale}/${p.slug}`),
@@ -320,7 +320,7 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
   test('GEO llms.txt suite and lossless Markdown mirrors for articles, calculators, and glossary are generated cleanly', () => {
     const llms = read('out/llms.txt')
     assert.match(llms, /^# Younglin's CFD Blog/m)
-    assert.match(llms, /^> Multilingual computational fluid dynamics/m)
+    assert.match(llms, /^> Computational fluid dynamics/m)
     assert.ok(llms.includes('https://cfdblog.cc/llms-full.txt'))
     assert.ok(llms.includes('https://cfdblog.cc/en/glossary/index.md'))
 
@@ -345,7 +345,7 @@ if (process.env.CHECK_BUILD_OUTPUT === '1' || existsSync(new URL('out/', root)))
     const rss = read('out/feed.xml')
     const jsonFeed = JSON.parse(read('out/feed-en.json'))
     assert.doesNotMatch(rss, /<link>https:\/\/cfdblog\.cc\/ko\/posts\/[^<]+(?<!\/)<\/link>/)
-    assert.ok(jsonFeed.items.length > 100)
+    assert.ok(jsonFeed.items.length > 90)
     for (const item of jsonFeed.items.slice(0, 20)) {
       assert.ok(item.url.endsWith('/'), `JSON feed URL must end with slash: ${item.url}`)
       assert.ok(item._markdown_url.endsWith('/index.md'), 'JSON feed should expose _markdown_url')

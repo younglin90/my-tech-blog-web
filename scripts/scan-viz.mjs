@@ -11,6 +11,7 @@
 
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { isHeldPost } from './lib/publication.mjs'
 
 const POSTS_DIR = 'src/content/posts/ko'
 const OUT = 'src/lib/viz-manifest.json'
@@ -41,6 +42,7 @@ for (const file of listMdx(POSTS_DIR)) {
   const draftMatch = content.match(/^draft:\s*(true|false)/m)
   if (draftMatch && draftMatch[1] === 'true') continue
   if (/^editorialOnly:\s*true\s*$/m.test(content)) continue
+  if (isHeldPost(slug)) continue
 
   // pre-built JSX: <Foo ...
   for (const name of PRE_BUILT) {

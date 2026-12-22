@@ -3,12 +3,11 @@ import type { MetadataRoute } from 'next'
 import { SITE_URL } from '@/lib/site'
 import { visibleCalculators } from '@/lib/calculators'
 import { listAllSeries } from '@/lib/series'
-import type { Locale } from '@/lib/i18n'
+import { LOCALES, type Locale } from '@/lib/i18n'
 
 export const dynamic = 'force-static'
-const LOCALES = ['ko', 'en', 'ja', 'zh', 'es'] as const
 
-// Next.js generateSitemaps()로 5개 locale별 sitemap을 분리 생성한다.
+// Next.js generateSitemaps()로 공개 locale별 sitemap을 분리 생성한다.
 // 결과: /sitemap.xml(인덱스), /sitemap/ko.xml, /sitemap/en.xml, ...
 export async function generateSitemaps() {
   return LOCALES.map((id) => ({ id }))

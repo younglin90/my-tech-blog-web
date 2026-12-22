@@ -23,6 +23,7 @@ import { AuthorBio } from '@/components/AuthorBio'
 import { SeriesNav } from '@/components/SeriesNav'
 import { JumpToSim } from '@/components/JumpToSim'
 import { getSeriesContext } from '@/lib/series'
+import { hasTagPage } from '@/lib/tags'
 import { PrintButton } from '@/components/PrintButton'
 import { BookmarkButton } from '@/components/BookmarkButton'
 import { CfdReviewCallout } from '@/components/CfdReviewCallout'
@@ -243,7 +244,7 @@ export default async function PostPage({ params }: PostProps) {
     const all = posts
     const df = new Map<string, number>()
     for (const p of all) for (const tg of p.tags ?? []) df.set(tg, (df.get(tg) ?? 0) + 1)
-    return (post.tags ?? []).slice().sort((a, b) => (df.get(a) ?? 0) - (df.get(b) ?? 0))[0]
+    return (post.tags ?? []).filter(hasTagPage).sort((a, b) => (df.get(a) ?? 0) - (df.get(b) ?? 0))[0]
   })()
   const mid = seriesCtx
     ? {
@@ -494,7 +495,7 @@ export default async function PostPage({ params }: PostProps) {
         <PostStatLine slug={post.slug} locale={loc} />
         {post.tags && post.tags.length > 0 && (
           <span className="flex w-full min-w-0 flex-wrap gap-x-3 gap-y-1">
-            {post.tags.map((tg) => (
+            {post.tags.map((tg) => hasTagPage(tg) ? (
               <Link
                 key={tg}
                 href={`/${loc}/tags/${encodeURIComponent(tg)}`}
@@ -503,6 +504,8 @@ export default async function PostPage({ params }: PostProps) {
               >
                 #{tg}
               </Link>
+            ) : (
+              <span key={tg} className="break-all" style={{ color: 'var(--text-muted)' }}>#{tg}</span>
             ))}
           </span>
         )}
