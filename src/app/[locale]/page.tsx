@@ -23,7 +23,8 @@ export async function generateStaticParams() {
 export async function generateMetadata({ params }: HomeProps): Promise<Metadata> {
   const { locale } = await params
   const loc: Locale = isLocale(locale) ? locale : 'en'
-  const subtitle = t(loc, 'home.subtitle')
+  // 제목용 부제는 화면 부제와 분리한다. en/es 화면 부제는 길어 제목이 80자를 넘는다.
+  const subtitle = t(loc, 'home.metaSubtitle')
   const homeTitle = `${SITE_NAMES[loc]} — ${subtitle}`
   // 부제(ko 23자)는 제목에 이미 들어간다. 설명에는 다루는 주제와 색인 대상 글·계산기 수를 담아
   // SERP 스니펫과 AI 답변 엔진이 "이 사이트가 무엇을 얼마나 다루는지"를 한 문장으로 인용할 수 있게 한다.

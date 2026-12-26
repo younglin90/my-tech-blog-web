@@ -85,6 +85,12 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
   const { request, next, env } = ctx
   const url = new URL(request.url)
 
+  // www는 apex로 정규화한다. _redirects는 태그 규칙 자동 생성 파일이라 여기서 처리한다.
+  if (url.hostname === 'www.cfdblog.cc') {
+    url.hostname = 'cfdblog.cc'
+    return Response.redirect(url.toString(), 301)
+  }
+
   // /admin, /admin/, /admin.html, /admin.txt(RSC payload) 모두 포함
   if (url.pathname === '/admin' || url.pathname.startsWith('/admin/') || url.pathname.startsWith('/admin.')) {
     if (!(await adminAuthorized(request, env.ADMIN_PASSWORD))) {
