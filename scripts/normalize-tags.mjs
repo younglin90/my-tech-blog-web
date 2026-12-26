@@ -140,6 +140,10 @@ if (REDIRECT_OUT) {
     '# 자동 생성: node scripts/normalize-tags.mjs --emit-redirects public/_redirects',
     '# 태그 표기 통일로 은퇴한 URL → 정본 태그. 직접 수정하지 말 것.',
     '',
+    '# www는 apex로 정규화한다. _routes.json이 미들웨어 실행 경로를 제한해 정적 경로는',
+    '# 미들웨어를 거치지 않으므로 도메인 규칙이 전 경로를 맡는다.',
+    'https://www.cfdblog.cc/*  https://cfdblog.cc/:splat  301',
+    '',
   ]
   for (const [from, to] of [...retired.entries()].sort()) {
     for (const loc of LOCALES) {
