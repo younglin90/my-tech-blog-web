@@ -85,7 +85,9 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
   const { request, next, env } = ctx
   const url = new URL(request.url)
 
-  // www는 apex로 정규화한다. _redirects는 태그 규칙 자동 생성 파일이라 여기서 처리한다.
+  // www는 apex로 정규화한다. 단 _routes.json이 실행 경로를 제한해 locale 정적 경로는
+  // 여기를 거치지 않는다. 전 경로 정규화는 Cloudflare 존 레벨 Redirect Rule이 맡아야 한다.
+  // (Pages _redirects는 도메인 레벨 규칙을 지원하지 않는다.)
   if (url.hostname === 'www.cfdblog.cc') {
     url.hostname = 'cfdblog.cc'
     return Response.redirect(url.toString(), 301)
