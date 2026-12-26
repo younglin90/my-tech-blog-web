@@ -18,7 +18,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale } = await params
   const loc = isLocale(locale) ? locale : 'en'
   const title = t(loc, 'glossary.title')
-  const description = t(loc, 'glossary.description')
+  const description = t(loc, 'glossary.metaDescription')
   const url = slash(`${SITE_URL}/${locale}/glossary`)
   return {
     title,
@@ -80,7 +80,7 @@ export default async function Glossary({ params }: Props) {
     '@type': 'DefinedTermSet',
     '@id': `${SITE_URL}/${loc}/glossary/#termset`,
     name: t(loc, 'glossary.title'),
-    description: t(loc, 'glossary.description'),
+    description: t(loc, 'glossary.metaDescription'),
     url: `${SITE_URL}/${loc}/glossary/`,
     inLanguage: HREFLANG[loc],
     isPartOf: { '@id': WEBSITE_ID },

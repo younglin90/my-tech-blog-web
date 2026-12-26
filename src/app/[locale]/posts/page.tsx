@@ -31,7 +31,7 @@ export async function generateMetadata({ params }: ArchiveProps): Promise<Metada
   const loc = locale as Locale
   const count = String(postsForLocale(loc).length)
   const title = t(loc, 'archive.title')
-  const description = t(loc, 'archive.subtitle', { count })
+  const description = t(loc, 'archive.metaDescription', { count })
   const url = `${SITE_URL}/${loc}/posts/`
   return {
     title,
